@@ -171,7 +171,7 @@ Alle `alarm/`-Topics verwenden einheitliche Stufen:
 | INCA + TAWES | `fx_max_60min` ≥ 2× BOEN_ALARM | **2** |
 | INCA + TAWES | `fx_max_60min` ≥ 3× BOEN_ALARM | **3** |
 | TAWES Konsens | Upstream-Böen ≥ BOEN_ALARM | **1** (max ohne INCA) |
-| TAWES Wind-Kaskade | Zeitlich gestaffelte Böen erkannt | **1** |
+| TAWES Wind-Kaskade | Böen upstream ≥ WIND_KASKADE_SCHWELLE_PCT% von BOEN_ALARM und zunehmend | **1** (Vorwarnung) |
 | ZAMG | Wind-Warnung Orange | **2** |
 | ZAMG | Wind-Warnung Rot/Lila | **3** |
 
@@ -180,9 +180,7 @@ Alle `alarm/`-Topics verwenden einheitliche Stufen:
 | Quelle | Bedingung | → Stufe |
 |:-------|:----------|:-------:|
 | ZAMG | Gewitter-Warnung Gelb | **1** |
-| TAWES | Gewittersignal (Druck + Feuchte) | **1** |
 | ZAMG | Gewitter-Warnung Orange | **2** |
-| TAWES | Gewittersignal + starke Böenzunahme | **2** |
 | System | Behördliche Akutwarnung (GWA) | **≥ 2** |
 | ZAMG | Gewitter-Warnung Rot/Lila | **3** |
 
@@ -334,6 +332,7 @@ Textmeldungen für Push-Benachrichtigungen – in Alltagssprache, auch ohne Mete
 | TAWES Upstream-Winkel | 45 ° | Halbwinkel des Upstream-Kegels (45° = 90° Gesamtkegel) |
 | TAWES Max. Seehöhe Upstream | 1200 m | Alpine Stationen über dieser Seehöhe ausgeschlossen |
 | TAWES Lokal-Regen Umkreis | 25 km | Umkreis für Lokal-Regen-Erkennung |
+| **TAWES Wind-Kaskade Schwelle** | **70 %** | Ab welchem % von BOEN_ALARM die Kaskaden-Vorwarnung auslöst (30–100 %). Bei 60 km/h Böen-Schwelle = 42 km/h. |
 | Loop-Takt | 300 s | Interne Prüffrequenz (wie oft der Daemon die Intervalle prüft) |
 | ZAMG Abruf-Intervall | 300 s | Wie oft die ZAMG-Warnungen abgerufen werden (min. 60 s) |
 | INCA Abruf-Intervall | 300 s | Wie oft der INCA Nowcast abgerufen wird (min. 60 s) |

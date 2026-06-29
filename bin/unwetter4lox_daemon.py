@@ -165,7 +165,8 @@ TAWES_MIN_ALARM_PCT  = max(1, min(100, int(get_cfg('TAWES', 'MIN_ALARM_PROZENT',
 TAWES_MAX_UPSTREAM_HOEHE = float(get_cfg('TAWES', 'MAX_UPSTREAM_HOEHE_M', '1200'))
 TAWES_REGEN_LOKAL_KM     = max(5.0, min(100.0, float(get_cfg('TAWES', 'REGEN_LOKAL_KM', '25'))))
 # Upstream-Kegel: Halbwinkel in Grad (45° = 90° Gesamtkegel; war 70° = zu breit)
-TAWES_UPSTREAM_WINKEL = max(20, min(90, int(get_cfg('TAWES', 'UPSTREAM_WINKEL_GRAD', '45'))))
+TAWES_UPSTREAM_WINKEL    = max(20, min(90, int(get_cfg('TAWES', 'UPSTREAM_WINKEL_GRAD', '45'))))
+TAWES_KASKADE_PCT        = max(30, min(100, int(get_cfg('TAWES', 'WIND_KASKADE_SCHWELLE_PCT', '70'))))
 # Welche ZAMG-Warntypen sollen berücksichtigt werden (kommagetrennte Typ-IDs oder Namen)
 # Standard: alle außer Hitze (6) und Kälte (7)
 _ZAMG_TYPEN_RAW = get_cfg('ZAMG', 'AKTIVE_TYPEN', '1,2,3,4,5,8')
@@ -705,7 +706,8 @@ def correlate_tawes(initial_history=False):
     # Trigger: mind. 1 Station >= 40% Schwelle UND Böen um >= 15% gestiegen (letzten 20 Min)
     # → alarm/wind=1 als Vorwarnung auch ohne Konsens (sturm_upstream=0)
     wk = 0; wk_eta = -1; wk_speed = 0.0
-    if not sturm_up and w_up_kmh >= BOEN_ALARM * 0.4:
+    _kask_frac = TAWES_KASKADE_PCT / 100.0
+    if not sturm_up and w_up_kmh >= BOEN_ALARM * _kask_frac:
         kask_st = []
         for st in upstream:
             sid = st['id']
@@ -716,8 +718,8 @@ def correlate_tawes(initial_history=False):
             earlier = [(b.get('FFX') or 0) * 3.6 for b in buf[-5:-2]]
             if not recent or not earlier: continue
             r_max = max(recent); e_max = max(earlier) if earlier else 0
-            # Zunehmend: Aktuell >= 40% Alarmschwelle UND um mind. 15% gestiegen
-            if r_max >= BOEN_ALARM * 0.4 and e_max > 0 and r_max >= e_max * 1.15:
+            # Zunehmend: Aktuell >= konfigurierte Kaskaden-Schwelle UND um mind. 15% gestiegen
+            if r_max >= BOEN_ALARM * _kask_frac and e_max > 0 and r_max >= e_max * 1.15:
                 kask_st.append({'dist_km': st['dist_km'], 'ffx': r_max, 'name': st['name']})
         if kask_st:
             wk = 1
@@ -1574,7 +1576,7 @@ def run():
             time.sleep(2)   # Nach SIGKILL: OS braucht Zeit Socket-Cleanup + Broker-Session-Release
     except Exception: pass
 
-    log.info(f'Unwetter4Lox v0.9.43 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}°')
+    log.info(f'Unwetter4Lox v0.9.44 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
     log.info(f'Standort: LAT={LAT:.6f} LON={LON:.6f}')
     _typ_namen = {1:'wind',2:'regen',3:'schnee',4:'glatteis',5:'gewitter',6:'hitze',7:'kaelte',8:'hagel'}
     _aktiv_str = ', '.join(_typ_namen[t] for t in sorted(ZAMG_AKTIVE_TYPEN) if t in _typ_namen)

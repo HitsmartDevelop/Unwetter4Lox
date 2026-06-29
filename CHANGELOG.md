@@ -5,6 +5,18 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.44] – 2026-06-29
+
+### Hinzugefügt
+- **Konfigurierbare Wind-Kaskade Schwelle** (`WIND_KASKADE_SCHWELLE_PCT`): Neuer Slider in Einstellungen → TAWES 360°. Bestimmt ab welchem Prozentsatz der Böen-Alarmschwelle die Kaskaden-Vorwarnung anspringt. Default 70 % (= 42 km/h bei 60 km/h Böen-Schwelle), einstellbar von 30–100 %. Daemon-Log zeigt den aktiven Wert beim Start.
+- **Default-Config** (`unwetter4lox.cfg.default`) um `WIND_KASKADE_SCHWELLE_PCT=70` ergänzt
+
+### Aktualisiert
+- README: Einstellungstabelle um Wind-Kaskade Schwelle ergänzt, alarm/wind-Tabelle präzisiert
+- Hilfe-Tab: Wind-Kaskade FAQ erklärt jetzt die Einstellungsmöglichkeit
+
+---
+
 ## [0.9.43] – 2026-06-29
 
 ### Behoben

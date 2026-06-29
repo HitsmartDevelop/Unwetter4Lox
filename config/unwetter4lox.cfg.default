@@ -42,3 +42,6 @@ MIN_ALARM_PROZENT=30
 MAX_UPSTREAM_HOEHE_M=1200
 REGEN_LOKAL_KM=25
 UPSTREAM_WINKEL_GRAD=45
+# Wind-Kaskade: Schwelle in % der Böen-Alarmschwelle – ab wann zunehmende Böen upstream eine Vorwarnung auslösen
+# 70% von BOEN_ALARM (60 km/h) = 42 km/h. Bereich: 30–100%.
+WIND_KASKADE_SCHWELLE_PCT=70

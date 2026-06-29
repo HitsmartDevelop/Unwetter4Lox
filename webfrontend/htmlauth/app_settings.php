@@ -68,12 +68,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $c .= "[TAWES]\n";
     $c .= "ENABLED={$tawes_en}\n";
-    $c .= 'MAX_DISTANCE_KM='      . max(20,  min(150, intval($_POST['tawes_max_km']             ?? 120))) . "\n";
-    $c .= 'MAX_STATIONS='         . max(5,   min(50,  intval($_POST['tawes_max_stations']        ?? 25)))  . "\n";
-    $c .= 'MIN_ALARM_PROZENT='    . max(10,  min(100, intval($_POST['tawes_min_alarm_prozent']   ?? 30))) . "\n";
-    $c .= 'MAX_UPSTREAM_HOEHE_M=' . max(0,   min(3000,intval($_POST['tawes_max_upstream_hoehe'] ?? 1200))). "\n";
-    $c .= 'REGEN_LOKAL_KM='       . max(5,   min(100, intval($_POST['tawes_regen_lokal_km']     ?? 25)))  . "\n";
-    $c .= 'UPSTREAM_WINKEL_GRAD=' . max(20,  min(90,  intval($_POST['tawes_upstream_winkel']    ?? 45)))  . "\n";
+    $c .= 'MAX_DISTANCE_KM='           . max(20,  min(150, intval($_POST['tawes_max_km']             ?? 120))) . "\n";
+    $c .= 'MAX_STATIONS='              . max(5,   min(50,  intval($_POST['tawes_max_stations']        ?? 25)))  . "\n";
+    $c .= 'MIN_ALARM_PROZENT='         . max(10,  min(100, intval($_POST['tawes_min_alarm_prozent']   ?? 30))) . "\n";
+    $c .= 'MAX_UPSTREAM_HOEHE_M='      . max(0,   min(3000,intval($_POST['tawes_max_upstream_hoehe'] ?? 1200))). "\n";
+    $c .= 'REGEN_LOKAL_KM='            . max(5,   min(100, intval($_POST['tawes_regen_lokal_km']     ?? 25)))  . "\n";
+    $c .= 'UPSTREAM_WINKEL_GRAD='      . max(20,  min(90,  intval($_POST['tawes_upstream_winkel']    ?? 45)))  . "\n";
+    $c .= 'WIND_KASKADE_SCHWELLE_PCT=' . max(30,  min(100, intval($_POST['tawes_kaskade_pct']        ?? 70)))  . "\n";
 
     if (file_put_contents($cfgfile, $c) !== false) {
         $saved = true;
@@ -245,6 +246,21 @@ render_header('app_settings');
                    value="<?= cv('TAWES','REGEN_LOKAL_KM','25') ?>"
                    oninput="document.getElementById('trlkm').textContent=this.value">
             <p class="sl-hint">Umkreis für lokalen Regen-Alarm (unabhängig von Windrichtung).</p>
+        </div>
+        <div class="sl-slider-row">
+            <?php
+                $kask_pct  = intval(cv('TAWES','WIND_KASKADE_SCHWELLE_PCT','70'));
+                $boen_val  = floatval(cv('THRESHOLDS','BOEN_ALARM','60'));
+                $kask_kmh  = round($boen_val * $kask_pct / 100);
+            ?>
+            <label>💨 Wind-Kaskade Auslöseschwelle
+                <span class="sl-slider-val" id="twkp"><?= $kask_pct ?></span>%
+                <small style="color:var(--muted)">= <span id="twkp_kmh"><?= $kask_kmh ?></span> km/h bei aktueller Böen-Schwelle</small>
+            </label>
+            <input type="range" name="tawes_kaskade_pct" min="30" max="100" step="5"
+                   value="<?= $kask_pct ?>"
+                   oninput="document.getElementById('twkp').textContent=this.value; document.getElementById('twkp_kmh').textContent=Math.round(this.value*<?= $boen_val ?>/100)">
+            <p class="sl-hint">Ab welchem Prozentsatz der Böen-Alarmschwelle zunehmende Böen upstream eine <b>Vorwarnung</b> (alarm/wind=1) auslösen. <b>70% = empfohlen</b>. Niedrigere Werte = früher, aber mehr Fehlalarme. 100% = Kaskade deaktiviert (kein Vorwarn-Effekt).</p>
         </div>
         <hr>
         <p class="sl-hint">

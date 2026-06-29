@@ -375,9 +375,10 @@ render_header('app_help');
 <details class="sl-details-nested">
 <summary>Was ist die Wind-Kaskade?</summary>
 <div class="sl-details-body">
-<p>Die Wind-Kaskade erkennt, wenn Böen an Upstream-Stationen deutlich zunehmen – ein Zeichen für eine nahende Sturmfront. Konkret: Mindestens eine Upstream-Station misst gerade mindestens 40 % der konfigurierten Alarmschwelle <em>und</em> die Böen sind in den letzten 20 Minuten um mindestens 15 % gestiegen.</p>
-<p>Wenn das der Fall ist und noch kein Konsens-Sturm (≥ 30 % der Stationen über Schwelle) vorliegt, wird <code>alarm/wind=1</code> als Vorwarnung gesetzt. Gleichzeitig wird eine ETA berechnet (<code>tawes/wind_kaskade_eta_min</code>): Distanz zur nächsten betroffenen Station geteilt durch die aktuelle Windgeschwindigkeit.</p>
-<p>Das gibt dir einen Vorsprung von typisch 15–40 Minuten, um dich auf stärkere Böen vorzubereiten.</p>
+<p>Die Wind-Kaskade erkennt, wenn Böen an Upstream-Stationen <b>deutlich zunehmen</b> – ein Zeichen für eine nahende Sturmfront – bevor der eigentliche Konsens-Alarm (≥ 30 % der Stationen über Schwelle) ausgelöst wird.</p>
+<p><b>Auslösebedingung:</b> Mindestens eine Upstream-Station misst Böen ≥ der konfigurierten <em>Wind-Kaskade Auslöseschwelle</em> (Einstellungen → TAWES 360°, Standard: 70 % von BOEN_ALARM) <em>und</em> diese Böen sind in den letzten 20 Minuten um mindestens 15 % gestiegen.</p>
+<p><b>Ergebnis:</b> <code>alarm/wind=1</code> als Vorwarnung + ETA (<code>tawes/wind_kaskade_eta_min</code>) aus Distanz zur nächsten betroffenen Station geteilt durch die Windgeschwindigkeit.</p>
+<p><b>Schwelle einstellen:</b> 70 % ist der empfohlene Standardwert. Niedriger (z.B. 50 %) = frühere Warnung, mehr Fehlalarme. Höher (z.B. 90 %) = nur bei wirklich starkem Aufwind. 100 % deaktiviert die Kaskade praktisch.</p>
 </div>
 </details>
 
