@@ -5,6 +5,13 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.45] – 2026-06-29
+
+### Behoben
+- **Notification-Spam durch Messpräzision**: Kleine Schwankungen (41 → 42 km/h, 8.4 → 8.5 mm/h, ETA 47 → 48 min) änderten den Meldungstext jedes Zyklus → neue Push-Nachricht. Fix: Notification-Texte runden Werte auf gröbere Auflösung (Wind auf 5 km/h, Regen auf 1 mm/h, ETA auf 5 Minuten). Alarm-Berechnungen bleiben unverändert – nur die Anzeige ist geglättet.
+
+---
+
 ## [0.9.44] – 2026-06-29
 
 ### Hinzugefügt

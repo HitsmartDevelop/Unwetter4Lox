@@ -1033,6 +1033,11 @@ def fetch_inca():
 def _stufe_al(s): return 0 if s<=0 else (1 if s==1 else (2 if s==2 else 3))
 def _mm_al(mm):   return 0 if mm < REGEN_ALARM else (3 if mm >= 3*REGEN_ALARM else (2 if mm >= 2*REGEN_ALARM else 1))
 def _fx_al(fx):   return 0 if fx < BOEN_ALARM  else (3 if fx >= 3*BOEN_ALARM  else (2 if fx >= 2*BOEN_ALARM  else 1))
+# Notification-Rundung: verhindert Spam durch Mini-Schwankungen (41→42 km/h etc.)
+# Alarm-Berechnungen bleiben unverändert – nur Anzeige-Text wird gröber gerundet.
+def _nkm(v):  return int(round(float(v or 0) / 5) * 5)   # Wind auf 5 km/h: 42→40, 43→45
+def _nmm(v):  return int(round(float(v or 0)))            # Regen auf 1 mm/h: 8.4→8, 8.7→9
+def _neta(v): return max(5, int(round(float(v or 0) / 5) * 5))  # ETA auf 5 Min: 47→45, 48→50
 
 def build_alarm(zamg, inca, tawes, prev_alarm, trend=None):
     """Multi-Source Alarm-Fusion mit Konfidenz-Scoring und Trend-Eskalation.
@@ -1211,7 +1216,7 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None):
         W_LBL   = ['', 'Böen erwartet', 'Sturm erwartet', 'Extremsturm']
         w_part  = f'💨 {W_LBL[min(a_w,3)]} (Warnstufe {a_w}/3)'
         if peak > 0:
-            w_part += f' – Böen bis {round(peak)} km/h'
+            w_part += f' – Böen bis {_nkm(peak)} km/h'
             if wr_name: w_part += f' aus {wr_name}'
         w_part += f' | {_w_quelle(zw_d, wq)}'
         if zw_d.get('aktiv') and zw_d.get('end_epoch', 0) > 0:
@@ -1226,10 +1231,10 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None):
         R_LBL = ['', 'Regen möglich', 'Regen im Anmarsch', 'Starkregen']
         rp    = f'🌧️ {R_LBL[min(a_r,3)]} (Warnstufe {a_r}/3)'
         if rr > 0.1:
-            rp += f' – {rr:.1f} mm/h bereits vor Ort'
+            rp += f' – {_nmm(rr)} mm/h bereits vor Ort'
         elif up_mm > 0:
-            rp += f' – {up_mm:.1f} mm/h in der näheren Umgebung gemessen'
-        if eta_best > 0:    rp += f' | Ankunft in ca. {eta_best} Minuten'
+            rp += f' – {_nmm(up_mm)} mm/h in der näheren Umgebung gemessen'
+        if eta_best > 0:    rp += f' | Ankunft in ca. {_neta(eta_best)} Minuten'
         elif eta_best == 0: rp += ' | Regen ist jetzt vor Ort'
         if zr_d.get('aktiv') and zr_d.get('end_epoch', 0) > 0:
             rp += f' | Warnung gültig bis {fmt_dt(zr_d["end_epoch"])}'
@@ -1311,9 +1316,9 @@ def _notification_inca(i, alarm=None):
     parts = []
     # Wind/Sturm
     if i.get('bald_sturm_30'):
-        parts.append(f'💨 Starke Sturmböen bis {round(fx60)} km/h in weniger als 30 Minuten erwartet')
+        parts.append(f'💨 Starke Sturmböen bis {_nkm(fx60)} km/h in weniger als 30 Minuten erwartet')
     elif i.get('bald_sturm_60'):
-        parts.append(f'💨 Sturmböen bis {round(fx60)} km/h in den nächsten 60 Minuten möglich')
+        parts.append(f'💨 Sturmböen bis {_nkm(fx60)} km/h in den nächsten 60 Minuten möglich')
     # Hagel / Graupel
     if i.get('bald_hagel'):     parts.append('🌨 Hagelgefahr in den nächsten 60 Minuten – Schäden an Fahrzeugen möglich')
     elif i.get('bald_graupel'): parts.append('Graupel in den nächsten 60 Minuten möglich')
@@ -1323,15 +1328,15 @@ def _notification_inca(i, alarm=None):
         trend = (', intensiviert sich rasch' if rtr == 'stark_zunehmend'
                  else (', Intensität nimmt zu' if rtr == 'zunehmend'
                  else (', lässt nach' if rtr == 'abnehmend' else '')))
-        parts.append(f'🌧️ Regen ist vor Ort: {rr} mm/h{best}{trend}')
+        parts.append(f'🌧️ Regen ist vor Ort: {_nmm(rr)} mm/h{best}{trend}')
     elif eta_b > 0:
         best = ' – von Wetterstationen in der Umgebung bestätigt' if 'TAWES' in rq else ''
         sicherheit = f' (Zuverlässigkeit: {kfz_txt})' if kfz >= 40 else ''
-        parts.append(f'🌧️ Regen erwartet in ca. {eta_b} Minuten{best}{sicherheit}')
+        parts.append(f'🌧️ Regen erwartet in ca. {_neta(eta_b)} Minuten{best}{sicherheit}')
     # Fallback: nur dann Windhinweis wenn Böen >= 50% der Alarmschwelle (nicht bei harmlosem Wind)
     if not parts:
         if fx60 >= BOEN_ALARM * 0.5:
-            parts.append(f'💨 Böen bis {round(fx60)} km/h prognostiziert (Alarmschwelle: {round(BOEN_ALARM)} km/h) – kein Regenalarm')
+            parts.append(f'💨 Böen bis {_nkm(fx60)} km/h prognostiziert (Alarmschwelle: {_nkm(BOEN_ALARM)} km/h) – kein Regenalarm')
         else:
             pt = i.get('pt_name', '')
             parts.append(f'Kein Alarm – {pt if pt else "kein Niederschlag erwartet"}')
@@ -1350,26 +1355,26 @@ def _notification_tawes(t, alarm=None):
     # Wind
     w_up = t.get('wind_upstream_kmh', 0) or 0
     if t.get('sturm_upstream'):
-        parts.append(f'💨 Sturmböen aus {wr} in der Umgebung – {w_up} km/h ({n_up} Stationen)')
+        parts.append(f'💨 Sturmböen aus {wr} in der Umgebung – {_nkm(w_up)} km/h ({n_up} Stationen)')
     elif t.get('wind_kaskade'):
         keta = t.get('wind_kaskade_eta_min', -1)
         s = f'💨 Sturmfront aus {wr} nähert sich'
-        if keta > 0: s += f' – Ankunft in ~{keta} Minuten'
+        if keta > 0: s += f' – Ankunft in ~{_neta(keta)} Minuten'
         parts.append(s)
     elif w_up >= BOEN_ALARM * 0.75 and n_up > 0:
-        parts.append(f'💨 Wind aus {wr} nimmt zu – {round(w_up)} km/h gemessen, nähert sich der Alarmschwelle ({round(BOEN_ALARM)} km/h)')
+        parts.append(f'💨 Wind aus {wr} nimmt zu – {_nkm(w_up)} km/h gemessen, nähert sich der Alarmschwelle ({_nkm(BOEN_ALARM)} km/h)')
     # Regen
     up_mm = t.get('regen_upstream_mm', 0) or 0
     if up_mm > 0:
-        s = f'🌧️ Regen aus {wr} nähert sich – {up_mm} mm/h gemessen'
-        if eta_b > 0: s += f', Ankunft in ~{eta_b} Minuten'
+        s = f'🌧️ Regen aus {wr} nähert sich – {_nmm(up_mm)} mm/h gemessen'
+        if eta_b > 0: s += f', Ankunft in ~{_neta(eta_b)} Minuten'
         if rtr == 'stark_zunehmend': s += ', intensiviert sich rasch'
         elif rtr == 'zunehmend': s += ', Intensität nimmt zu'
         parts.append(s)
     elif t.get('regen_lokal'):
         lok    = t.get('regen_lokal_station', '') or ''
         lok_mm = t.get('regen_lokal_mm', 0) or 0
-        s = f'🌧️ Regen in der Nähe: {lok_mm} mm/h'
+        s = f'🌧️ Regen in der Nähe: {_nmm(lok_mm)} mm/h'
         if lok: s += f' (bei {lok})'
         parts.append(s)
     # Fallback
@@ -1576,7 +1581,7 @@ def run():
             time.sleep(2)   # Nach SIGKILL: OS braucht Zeit Socket-Cleanup + Broker-Session-Release
     except Exception: pass
 
-    log.info(f'Unwetter4Lox v0.9.44 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
+    log.info(f'Unwetter4Lox v0.9.45 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
     log.info(f'Standort: LAT={LAT:.6f} LON={LON:.6f}')
     _typ_namen = {1:'wind',2:'regen',3:'schnee',4:'glatteis',5:'gewitter',6:'hitze',7:'kaelte',8:'hagel'}
     _aktiv_str = ', '.join(_typ_namen[t] for t in sorted(ZAMG_AKTIVE_TYPEN) if t in _typ_namen)
