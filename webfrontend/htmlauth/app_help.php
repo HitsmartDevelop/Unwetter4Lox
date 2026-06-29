@@ -207,14 +207,16 @@ render_header('app_help');
 <tr><td><code>tawes/dominante_windrichtung_name</code></td><td>N/NNO/…</td><td>Windrichtung als Himmelsrichtung</td></tr>
 <tr><td><code>tawes/upstream_aktiv</code></td><td>Anzahl</td><td>Aktuelle Upstream-Stationen</td></tr>
 <tr><td><code>tawes/sturm_upstream</code></td><td>0 / 1</td><td>Konsens-Sturm upstream</td></tr>
-<tr><td><code>tawes/wind_kaskade</code></td><td>0 / 1</td><td>Herannahende Sturmfront erkannt</td></tr>
-<tr><td><code>tawes/wind_kaskade_eta_min</code></td><td>Min / -1</td><td>ETA der Sturmfront</td></tr>
+<tr><td><code>tawes/wind_kaskade</code></td><td>0 / 1</td><td>Böen an Upstream-Stationen nehmen deutlich zu – Sturmfront im Anmarsch</td></tr>
+<tr><td><code>tawes/wind_kaskade_eta_min</code></td><td>Min / -1</td><td>Geschätzte Ankunftszeit der Sturmfront</td></tr>
+<tr><td><code>tawes/wind_kaskade_speed_kmh</code></td><td>km/h</td><td>Stärkste Böe in der Kaskade</td></tr>
 <tr><td><code>tawes/regen_upstream</code></td><td>0 / 1</td><td>Regen upstream (letzte 30 Min)</td></tr>
 <tr><td><code>tawes/regen_upstream_mm</code></td><td>mm/h</td><td>Max. Regenintensität upstream</td></tr>
+<tr><td><code>tawes/regen_eta_min</code></td><td>Min / -1</td><td>Geschätzte Ankunftszeit Regenfront (Physik-ETA)</td></tr>
 <tr><td><code>tawes/regen_lokal</code></td><td>0 / 1</td><td>Regen im Lokal-Umkreis</td></tr>
 <tr><td><code>tawes/regen_lokal_station</code></td><td>Text</td><td>Station mit Lokal-Regen, z.B. "VÖCKLABRUCK (12km) 8.4mm/h"</td></tr>
-<tr><td><code>tawes/druck_trend</code></td><td>hPa/10min</td><td>Drucktendenz (negativ = fallend)</td></tr>
-<tr><td><code>tawes/gewitter_signal</code></td><td>0 / 1 / 2</td><td>0=kein · 1=Gewittergefahr · 2=akut</td></tr>
+<tr><td><code>tawes/druck_trend</code></td><td>hPa/20min</td><td>Drucktendenz der letzten 20 Min – Werte unter -0,5 deuten auf herannahende Front hin</td></tr>
+<tr><td><code>tawes/gewitter_signal</code></td><td>immer 0</td><td>Reserviert – Blitzortung-Integration geplant</td></tr>
 </tbody></table>
 </div>
 </details>
@@ -355,6 +357,7 @@ render_header('app_help');
     <li><b>40–69:</b> Bestätigt – zwei Quellen stimmen überein</li>
     <li><b>70+:</b> Hohe Sicherheit – alle Quellen + konsistenter Trend</li>
 </ul>
+<p>Alle Alarm-Typen (Wind, Regen, Gewitter, Hagel, Schnee) fließen in den Score ein – ein reiner Gewitter-Alarm hat daher nie Konfidenz 0.</p>
 </div>
 </details>
 
@@ -372,7 +375,9 @@ render_header('app_help');
 <details class="sl-details-nested">
 <summary>Was ist die Wind-Kaskade?</summary>
 <div class="sl-details-body">
-<p>Erkennt wenn Upstream-Stationen zeitlich gestaffelt hohe Böen melden: zuerst die weiter entfernte, dann eine nähere. → Sturmfront nähert sich aus der Windrichtung. Löst <code>alarm/wind=1</code> als Vorwarnung, berechnet ETA (<code>tawes/wind_kaskade_eta_min</code>).</p>
+<p>Die Wind-Kaskade erkennt, wenn Böen an Upstream-Stationen deutlich zunehmen – ein Zeichen für eine nahende Sturmfront. Konkret: Mindestens eine Upstream-Station misst gerade mindestens 40 % der konfigurierten Alarmschwelle <em>und</em> die Böen sind in den letzten 20 Minuten um mindestens 15 % gestiegen.</p>
+<p>Wenn das der Fall ist und noch kein Konsens-Sturm (≥ 30 % der Stationen über Schwelle) vorliegt, wird <code>alarm/wind=1</code> als Vorwarnung gesetzt. Gleichzeitig wird eine ETA berechnet (<code>tawes/wind_kaskade_eta_min</code>): Distanz zur nächsten betroffenen Station geteilt durch die aktuelle Windgeschwindigkeit.</p>
+<p>Das gibt dir einen Vorsprung von typisch 15–40 Minuten, um dich auf stärkere Böen vorzubereiten.</p>
 </div>
 </details>
 

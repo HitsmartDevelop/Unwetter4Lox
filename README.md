@@ -118,12 +118,16 @@ Das Plugin puffert die letzten ~40 Minuten (8 Zyklen) aller Messwerte und analys
 
 | Quelle aktiv | Punkte |
 |:-------------|:------:|
-| ZAMG-Warnung aktiv | +40 |
-| INCA-Signal | +30 |
+| ZAMG-Warnung aktiv / bald | +40 |
+| ZAMG-Warnung für Gewitter/Hagel/Schnee aktiv | +40 |
+| INCA-Signal (Radar-Prognose) | +30 |
+| INCA-Signal für Gewitter/Hagel/Schnee (keine aktive ZAMG-Warnung) | +20 |
 | TAWES-Bestätigung | +20 |
 | Trend konsistent (pro Zyklus) | +5 (max +25) |
 | Beschleunigung erkannt | +10 |
 | INCA-ETA und Physik-ETA stimmen überein | +15 |
+
+> **Hinweis:** Alle Alarm-Typen (Wind, Regen, Gewitter, Hagel, Schnee) fließen in den Konfidenz-Score ein. Ein Gewitter-Alarm hat nie eine Konfidenz von 0, auch wenn kein Wind- oder Regen-Signal vorliegt.
 
 Der Konfidenz-Score erscheint in `alarm/konfidenz` und in den Notification-Texten als "Prognose-Zuverlässigkeit: unsicher/wahrscheinlich/zuverlässig/sehr zuverlässig".
 
@@ -270,15 +274,18 @@ Standard-Präfix: `unwetter/` (in den Einstellungen änderbar). Alle Topics werd
 | `tawes/upstream_aktiv` | Anzahl aktiver Upstream-Stationen | Ganzzahl |
 | `tawes/wind_upstream_kmh` | Max. Böen upstream (Rohwert, kein Konsens) | km/h |
 | `tawes/sturm_upstream` | Konsens-Sturm bestätigt (≥ 30% Upstream) | `0` / `1` |
-| `tawes/wind_kaskade` | Zeitlich gestaffelte Böen (Sturmfront im Anmarsch) | `0` / `1` |
-| `tawes/wind_kaskade_eta_min` | ETA Sturmfront laut Kaskade | min / `-1` |
-| `tawes/alpine_upstream` | Anzahl alpiner Upstream-Stationen (ausgeschlossen) | Ganzzahl |
+| `tawes/wind_kaskade` | Sturmfront erkannt: Böen an Upstream-Stationen nehmen deutlich zu (≥15% Steigerung, ≥40% Alarmschwelle) | `0` / `1` |
+| `tawes/wind_kaskade_eta_min` | Geschätzte Ankunftszeit der Sturmfront | min / `-1` (unbekannt) |
+| `tawes/wind_kaskade_speed_kmh` | Stärkste Böe in der Kaskade | km/h |
+| `tawes/alpine_upstream` | Anzahl alpiner Upstream-Stationen (aus Konsens ausgeschlossen) | Ganzzahl |
 | `tawes/regen_upstream` | Regen aus Windrichtung (letzte 30 min) | `0` / `1` |
 | `tawes/regen_upstream_mm` | Max. Upstream-Regen-Intensität | mm/h |
+| `tawes/regen_eta_min` | Geschätzte Ankunftszeit Regenfront (Physik-ETA) | min / `-1` (kein Regen upstream) |
 | `tawes/regen_lokal` | Regen im Lokal-Umkreis | `0` / `1` |
 | `tawes/regen_lokal_mm` | Max. Regenintensität im Lokal-Umkreis | mm/h |
 | `tawes/regen_lokal_station` | Station die Lokal-Regen meldet | z.B. `GMUNDEN (12km) 8.4mm/h` |
-| `tawes/gewitter_signal` | Gewitterindikator | `0`=kein, `1`=möglich, `2`=akut |
+| `tawes/druck_trend` | Drucktendenz über letzte 20 Minuten. Werte unter -0.5 hPa/20min können auf eine nahende Front hinweisen | hPa/20min |
+| `tawes/gewitter_signal` | Reserviert – Blitzortung-Integration geplant | immer `0` |
 | `tawes/naechste_station_name` | Nächste Upstream-Station | Text |
 | `tawes/letztes_update` | Zeitstempel letzter TAWES-Abruf | Datum/Uhrzeit |
 

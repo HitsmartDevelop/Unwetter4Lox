@@ -5,6 +5,51 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.43] – 2026-06-29
+
+### Behoben
+- **Konfidenz-Score ignorierte Gewitter/Hagel/Schnee**: `alarm/konfidenz` war 0 bei reinen Gewitter- oder Hagelalarmen. Jetzt werden alle Alarm-Typen in den Score einbezogen (Gewitter/Hagel = 40 Pkt bei aktiver ZAMG-Warnung, 20 Pkt sonst).
+- **Wind-Kaskade vollständig implementiert**: Feature war referenziert aber nie berechnet. Erkennt jetzt zunehmende Böen an Upstream-Stationen (≥15% Anstieg, ≥40% Alarmschwelle) und setzt `tawes/wind_kaskade=1` mit geschätzter ETA als Vorwarnung.
+- **Drucktendenz (`tawes/druck_trend`)**: War in UI angezeigt und per MQTT publiziert, aber immer 0. Wird jetzt aus dem TAWES-Puffer berechnet (Luftdruck-Differenz über ~20 Minuten). Fallende Tendenz < -0,5 hPa/20min im Log markiert.
+- **Fehlende MQTT-Topics publiziert**: `tawes/regen_eta_min`, `tawes/wind_kaskade_speed_kmh`, `tawes/front_speed_kmh` – vorher immer 0, jetzt mit echten Werten.
+- **ETA-Trend-Schwelle gelockert**: Schwelle von -1,5 auf -0,5 gesenkt – die INCA-ETA-Korrektur wird nun häufiger und sinnvoller aktiviert.
+- **INCA Fallback-Wind-Schwelle**: Hinweis "Böen bis X km/h möglich" nur noch ab 50% der konfigurierten Alarmschwelle (vorher fester Wert 20 km/h, unabhängig von Konfiguration).
+- **Gewitter-Notifikationstext**: "Blitze in der Umgebung messbar" (war nie wahr, da Gewitter-Signal nicht berechnet) durch korrekten Radar-Text ersetzt.
+
+### Aktualisiert
+- README: Konfidenz-Tabelle, TAWES-MQTT-Tabelle (wind_kaskade, regen_eta_min, druck_trend, gewitter_signal), Beschreibungen präzisiert
+- Hilfe-Tab: Konfidenz-Erklärung ergänzt, Wind-Kaskade detaillierter erklärt, gewitter_signal als "geplant" markiert
+
+---
+
+## [0.9.42] – 2026-06-29
+
+### Behoben
+- **Notification/alle Spam**: Identische MQTT-Nachrichten wurden bei jedem Abruf-Zyklus erneut gepubliziert. Jetzt Spam-Gate: publish nur bei geändertem Inhalt oder nach 30-Minuten-Heartbeat.
+- **TAWES Wind-Konsens zu permissiv**: `round()` (Banker's Rounding) konnte Schwelle unterschreiten. Auf `math.ceil()` umgestellt.
+- **TAWES Wind-Benachrichtigung irreführend**: Windmeldungen bei harmlosen 21 km/h vermieden; Schwelle auf 75% der Alarmschwelle angehoben.
+
+### Hinzugefügt
+- UI-Warnung bei weniger als 3 Upstream-Stationen ohne alpine Ausreißer
+
+---
+
+## [0.9.41] – 2026-06-29
+
+### Behoben
+- GeoSphere-Karte öffnet sich nicht bei reiner Tageswarnung: Variable `$notif_tages` war innerhalb des Karten-Divs deklariert, Collapse-Bedingung aber davor → Karte blieb immer zugeklappt
+
+---
+
+## [0.9.40] – 2026-06-29
+
+### Hinzugefügt
+- Tagesvorschau in UI: `notification_tageswarnung` wird im GeoSphere-Kachel und in der Meldungen-Kachel angezeigt
+- Hilfe-Tab: Vergleichstabelle "Tageswarnung vs. Echtzeit-Alarm"
+- README: Abschnitt zu Tageswarnung, `notification/tageswarnung` Beispiel, FAQ
+
+---
+
 ## [0.9.0] – 2026-06-17 – Erstes öffentliches Release
 
 ### Hinzugefügt

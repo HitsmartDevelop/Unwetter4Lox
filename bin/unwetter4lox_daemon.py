@@ -265,7 +265,7 @@ def _analyse_trend():
     eta_korrigiert = -1
     if len(eta_serie) >= 3:
         eta_sl = _linreg_slope(eta_serie)
-        if eta_sl < -1.5:  # ETA nimmt ab → Regen nähert sich sicher
+        if eta_sl < -0.5:  # ETA nimmt ab → Regen nähert sich
             eta_korrigiert = max(0, int(eta_serie[-1] + eta_sl))
 
     # Aktive Quellen im letzten Zyklus
@@ -700,6 +700,49 @@ def correlate_tawes(initial_history=False):
     up_tal_cnt = len(ffx_v)
     if up_tal_cnt < 3:
         log.warning(f'TAWES: Nur {up_tal_cnt} Upstream-Stationen ohne Alpenausreißer – Radius oder Upstream-Winkel erhöhen empfohlen!')
+
+    # Wind-Kaskade: zunehmende Böen an Upstream-Stationen → Sturmfront nähert sich
+    # Trigger: mind. 1 Station >= 40% Schwelle UND Böen um >= 15% gestiegen (letzten 20 Min)
+    # → alarm/wind=1 als Vorwarnung auch ohne Konsens (sturm_upstream=0)
+    wk = 0; wk_eta = -1; wk_speed = 0.0
+    if not sturm_up and w_up_kmh >= BOEN_ALARM * 0.4:
+        kask_st = []
+        for st in upstream:
+            sid = st['id']
+            buf = list(TAWES_BUFFER.get(sid, []))
+            if len(buf) < 4: continue
+            # Letzte 2 Messungen (= ~10-20 Min) vs. 2-4 Zyklen davor (= ~20-40 Min)
+            recent  = [(b.get('FFX') or 0) * 3.6 for b in buf[-2:]]
+            earlier = [(b.get('FFX') or 0) * 3.6 for b in buf[-5:-2]]
+            if not recent or not earlier: continue
+            r_max = max(recent); e_max = max(earlier) if earlier else 0
+            # Zunehmend: Aktuell >= 40% Alarmschwelle UND um mind. 15% gestiegen
+            if r_max >= BOEN_ALARM * 0.4 and e_max > 0 and r_max >= e_max * 1.15:
+                kask_st.append({'dist_km': st['dist_km'], 'ffx': r_max, 'name': st['name']})
+        if kask_st:
+            wk = 1
+            wk_speed = round(max(s['ffx'] for s in kask_st), 1)
+            nearest_kask = min(kask_st, key=lambda x: x['dist_km'])
+            if w_up_kmh >= 5:
+                wk_eta = max(0, round(nearest_kask['dist_km'] / (w_up_kmh / 60)))
+            log.debug(f'[TAWES wind_kaskade] {len(kask_st)} Stationen zunehmend | stärkste: {wk_speed}km/h | ETA: {wk_eta}min')
+
+    # Drucktrend: Luftdruck-Änderung über die letzten ~20 Minuten (2 Zyklen)
+    # Fallende Drucktendenz < -0.5 hPa/20min kann auf herannahende Unwetter hinweisen
+    druck_trend = 0.0
+    p_diffs = []
+    for st in (upstream or nearby)[:5]:
+        buf = list(TAWES_BUFFER.get(st['id'], []))
+        if len(buf) >= 3:
+            p_now  = buf[-1].get('P')
+            p_prev = buf[-3].get('P')
+            if p_now is not None and p_prev is not None:
+                p_diffs.append(round(p_now - p_prev, 2))
+    if p_diffs:
+        druck_trend = round(sum(p_diffs) / len(p_diffs), 2)
+        if druck_trend < -0.5:
+            log.debug(f'[TAWES druck] Fallende Tendenz: {druck_trend} hPa/20min – mögliche Wetterfront')
+
     # Regen
     reg_up = 0; r_up_mm = 0.0; r_start = {}
     for st in upstream:
@@ -753,6 +796,12 @@ def correlate_tawes(initial_history=False):
         'alpine_upstream': alp_cnt, 'naechste_station_name': ns['name'] if ns else '–',
         'naechste_station_km': ns['dist_km'] if ns else 0, 'naechste_station_richtung': ns.get('bearing_name', '–') if ns else '–',
         'eta_physik_min': eta_physik, 'eta_physik_station': eta_physik_station,
+        'wind_kaskade': wk, 'wind_kaskade_eta_min': wk_eta, 'wind_kaskade_speed_kmh': wk_speed,
+        'regen_eta_min': eta_physik,  # Alias für Regen-ETA (wird als tawes/regen_eta_min publiziert)
+        'druck_trend': druck_trend,
+        'gewitter_signal': 0,   # Reserviert – Blitzortung-Integration geplant
+        'regen_konfidenz': 0,   # Reserviert – wird durch alarm/konfidenz abgedeckt
+        'front_speed_kmh': round(w_up_kmh, 1) if wk else 0,  # Frontgeschwindigkeit bei Kaskade
         'alle_stationen': all_st, '_api_ok': True,
     }
 
@@ -1104,7 +1153,12 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None):
     if i.get('pt_jetzt',255) in (2,3): a_s = max(a_s, 1)
 
     a_ges = max(a_w, a_r, a_g, a_h, a_s)
-    konfidenz = max(conf_r, conf_w) if a_ges > 0 else 0
+    # Konfidenz: Basis 40 Punkte wenn ZAMG-Warnung aktiv/bald, 20 Punkte für INCA-basierte Signale
+    conf_g_val = (40 if z.get('gewitter',{}).get('aktiv') or z.get('gewitter',{}).get('bald') else 20) if a_g > 0 else 0
+    conf_h_val = (40 if z.get('hagel',{}).get('aktiv')   or z.get('hagel',{}).get('bald')   else 20) if a_h > 0 else 0
+    conf_s_val = (40 if (z.get('schnee',{}).get('aktiv') or z.get('schnee',{}).get('bald') or
+                         z.get('glatteis',{}).get('aktiv') or z.get('glatteis',{}).get('bald')) else 20) if a_s > 0 else 0
+    konfidenz = max(conf_r, conf_w, conf_g_val, conf_h_val, conf_s_val) if a_ges > 0 else 0
     prev_g = int((prev_alarm or {}).get('gesamt', 0))
     entw = int(prev_g >= 1 and a_ges == 0)
 
@@ -1193,8 +1247,8 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None):
         sf_g   = _STUFE_FARBE.get(zg_d.get('stufe') or 0, '')
         if zg_d.get('stufe'):
             g_src = f'Amtliche Warnung {sf_g} (GeoSphere Austria)'
-        elif gs_sig:
-            g_src = 'Blitze in der Umgebung bereits messbar'
+        elif i.get('bald_hagel') or i.get('bald_graupel'):
+            g_src = 'Wetterradar zeigt Hagelzellen / Graupel'
         else:
             g_src = 'Wetterradar-Prognose'
         g_part = f'⚡ {G_LBL[min(a_g,3)]} (Warnstufe {a_g}/3) | Blitz und Donner erwartet | {g_src}'
@@ -1272,10 +1326,10 @@ def _notification_inca(i, alarm=None):
         best = ' – von Wetterstationen in der Umgebung bestätigt' if 'TAWES' in rq else ''
         sicherheit = f' (Zuverlässigkeit: {kfz_txt})' if kfz >= 40 else ''
         parts.append(f'🌧️ Regen erwartet in ca. {eta_b} Minuten{best}{sicherheit}')
-    # Fallback
+    # Fallback: nur dann Windhinweis wenn Böen >= 50% der Alarmschwelle (nicht bei harmlosem Wind)
     if not parts:
-        if fx60 > 20:
-            parts.append(f'Böen bis {round(fx60)} km/h möglich – kein Regenalarm')
+        if fx60 >= BOEN_ALARM * 0.5:
+            parts.append(f'💨 Böen bis {round(fx60)} km/h prognostiziert (Alarmschwelle: {round(BOEN_ALARM)} km/h) – kein Regenalarm')
         else:
             pt = i.get('pt_name', '')
             parts.append(f'Kein Alarm – {pt if pt else "kein Niederschlag erwartet"}')
@@ -1520,7 +1574,7 @@ def run():
             time.sleep(2)   # Nach SIGKILL: OS braucht Zeit Socket-Cleanup + Broker-Session-Release
     except Exception: pass
 
-    log.info(f'Unwetter4Lox v0.9.42 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}°')
+    log.info(f'Unwetter4Lox v0.9.43 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}°')
     log.info(f'Standort: LAT={LAT:.6f} LON={LON:.6f}')
     _typ_namen = {1:'wind',2:'regen',3:'schnee',4:'glatteis',5:'gewitter',6:'hitze',7:'kaelte',8:'hagel'}
     _aktiv_str = ', '.join(_typ_namen[t] for t in sorted(ZAMG_AKTIVE_TYPEN) if t in _typ_namen)

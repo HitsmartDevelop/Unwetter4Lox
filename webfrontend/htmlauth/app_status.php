@@ -454,8 +454,8 @@ if ($_clog):
             </li>
             <li>
                 <span class="sl-info-key"><?= $L['MAIN.TAWES_DRUCK_TREND'] ?? 'Drucktendenz' ?></span>
-                <span class="sl-info-val <?= (float)($tawes['druck_trend'] ?? 0) < -0.3 ? 'alert' : '' ?>">
-                    <?= number_format($tawes['druck_trend'] ?? 0, 2) ?> hPa/10min
+                <span class="sl-info-val <?= (float)($tawes['druck_trend'] ?? 0) < -0.5 ? 'alert' : '' ?>">
+                    <?= number_format($tawes['druck_trend'] ?? 0, 2) ?> hPa/20min
                 </span>
             </li>
         </ul>
