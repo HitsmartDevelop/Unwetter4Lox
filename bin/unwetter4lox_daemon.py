@@ -1035,9 +1035,9 @@ def _mm_al(mm):   return 0 if mm < REGEN_ALARM else (3 if mm >= 3*REGEN_ALARM el
 def _fx_al(fx):   return 0 if fx < BOEN_ALARM  else (3 if fx >= 3*BOEN_ALARM  else (2 if fx >= 2*BOEN_ALARM  else 1))
 # Notification-Rundung: verhindert Spam durch Mini-Schwankungen (41→42 km/h etc.)
 # Alarm-Berechnungen bleiben unverändert – nur Anzeige-Text wird gröber gerundet.
-def _nkm(v):  return int(round(float(v or 0) / 5) * 5)   # Wind auf 5 km/h: 42→40, 43→45
-def _nmm(v):  return int(round(float(v or 0)))            # Regen auf 1 mm/h: 8.4→8, 8.7→9
-def _neta(v): return max(5, int(round(float(v or 0) / 5) * 5))  # ETA auf 5 Min: 47→45, 48→50
+def _nkm(v):  return int(round(float(v or 0) / 10) * 10)  # Wind auf 10 km/h: 41→40, 45→50
+def _nmm(v):  return int(round(float(v or 0) / 10) * 10)  # Regen auf 10 mm/h: 14→10, 15→20
+def _neta(v): return max(5, int(round(float(v or 0) / 5) * 5))   # ETA auf 5 Min: 47→45, 48→50
 
 def build_alarm(zamg, inca, tawes, prev_alarm, trend=None):
     """Multi-Source Alarm-Fusion mit Konfidenz-Scoring und Trend-Eskalation.
@@ -1581,7 +1581,7 @@ def run():
             time.sleep(2)   # Nach SIGKILL: OS braucht Zeit Socket-Cleanup + Broker-Session-Release
     except Exception: pass
 
-    log.info(f'Unwetter4Lox v0.9.45 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
+    log.info(f'Unwetter4Lox v0.9.46 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
     log.info(f'Standort: LAT={LAT:.6f} LON={LON:.6f}')
     _typ_namen = {1:'wind',2:'regen',3:'schnee',4:'glatteis',5:'gewitter',6:'hitze',7:'kaelte',8:'hagel'}
     _aktiv_str = ', '.join(_typ_namen[t] for t in sorted(ZAMG_AKTIVE_TYPEN) if t in _typ_namen)

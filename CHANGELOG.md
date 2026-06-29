@@ -5,6 +5,13 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.46] – 2026-06-29
+
+### Geändert
+- **Notification-Rundung verschärft**: Wind auf 10 km/h (statt 5), Regen auf 10 mm/h (statt 1). Damit ändert sich ein Benachrichtigungstext nur noch bei wirklich relevanten Lageänderungen – nicht bei Messrauschen von ±1–2 Einheiten. ETA bleibt auf 5 Minuten.
+
+---
+
 ## [0.9.45] – 2026-06-29
 
 ### Behoben
