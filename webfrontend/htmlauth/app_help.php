@@ -177,6 +177,8 @@ render_header('app_help');
 <tr><td><code>zamg/{typ}/stufe</code></td><td>0–4</td><td>Warnstufe</td></tr>
 <tr><td><code>zamg/{typ}/aktiv</code></td><td>0 / 1</td><td>Warnung läuft gerade</td></tr>
 <tr><td><code>zamg/{typ}/bald</code></td><td>0 / 1</td><td>Beginnt in &lt;30 Minuten</td></tr>
+<tr><td><code>zamg/{typ}/start_epoch</code></td><td>Unix-TS</td><td>Warnbeginn als Unix-Timestamp</td></tr>
+<tr><td><code>zamg/{typ}/end_epoch</code></td><td>Unix-TS</td><td>Warnende als Unix-Timestamp</td></tr>
 <tr><td><code>zamg/{typ}/notification</code></td><td>Text</td><td>Fertiger Push-Text</td></tr>
 </tbody></table>
 </div>
@@ -194,7 +196,9 @@ render_header('app_help');
 <tr><td><code>inca/pt</code></td><td>1/2/3/4/5/255</td><td>Typ: 1=Regen, 2=Schnee, 3=Schneeregen, 4=Graupel, 5=Hagel, 255=kein</td></tr>
 <tr><td><code>inca/bald_regen</code></td><td>0 / 1</td><td>Regen in &lt;30 Min – kein alarm-Trigger, nur Info</td></tr>
 <tr><td><code>inca/bald_hagel</code></td><td>0 / 1</td><td>Hagel möglich in &lt;60 Min</td></tr>
+<tr><td><code>inca/bald_graupel</code></td><td>0 / 1</td><td>Graupel möglich in &lt;60 Min</td></tr>
 <tr><td><code>inca/bald_sturm_30</code></td><td>0 / 1</td><td>Sturmböen in &lt;30 Min</td></tr>
+<tr><td><code>inca/bald_sturm_60</code></td><td>0 / 1</td><td>Sturmböen in &lt;60 Min</td></tr>
 <tr><td><code>inca/minuten_bis_regen</code></td><td>Min / -1</td><td>ETA nächster Regen (-1 = trocken)</td></tr>
 </tbody></table>
 </div>
@@ -213,10 +217,14 @@ render_header('app_help');
 <tr><td><code>tawes/regen_upstream</code></td><td>0 / 1</td><td>Regen upstream (letzte 30 Min)</td></tr>
 <tr><td><code>tawes/regen_upstream_mm</code></td><td>mm/h</td><td>Max. Regenintensität upstream</td></tr>
 <tr><td><code>tawes/regen_eta_min</code></td><td>Min / -1</td><td>Geschätzte Ankunftszeit Regenfront (Physik-ETA)</td></tr>
+<tr><td><code>tawes/regen_konfidenz</code></td><td>0–100</td><td>Konfidenz der Regen-ETA-Schätzung</td></tr>
+<tr><td><code>tawes/front_speed_kmh</code></td><td>km/h</td><td>Geschwindigkeit der Regenfront (Distanz ÷ ETA)</td></tr>
 <tr><td><code>tawes/regen_lokal</code></td><td>0 / 1</td><td>Regen im Lokal-Umkreis</td></tr>
 <tr><td><code>tawes/regen_lokal_station</code></td><td>Text</td><td>Station mit Lokal-Regen, z.B. "VÖCKLABRUCK (12km) 8.4mm/h"</td></tr>
 <tr><td><code>tawes/druck_trend</code></td><td>hPa/20min</td><td>Drucktendenz der letzten 20 Min – Werte unter -0,5 deuten auf herannahende Front hin</td></tr>
-<tr><td><code>tawes/gewitter_signal</code></td><td>immer 0</td><td>Reserviert – Blitzortung-Integration geplant</td></tr>
+<tr><td><code>tawes/naechste_station</code></td><td>Text</td><td>Nächste Upstream-Station, z.B. "ATTNANG (18km) NW"</td></tr>
+<tr><td><code>tawes/stationen_anzahl</code></td><td>Anzahl</td><td>Anzahl geladener Stationen im Radius</td></tr>
+<tr><td><code>tawes/gewitter_signal</code></td><td>0 / 1</td><td>Reserviert – Blitzortung-Integration geplant (derzeit immer 0)</td></tr>
 </tbody></table>
 </div>
 </details>
@@ -237,7 +245,6 @@ render_header('app_help');
 <tr><td><code>notification/inca</code></td><td>Nowcast: Was kommt in den nächsten 60 Minuten?</td><td><i>🌧️ Regen ist vor Ort: 8.5 mm/h – von Wetterstationen bestätigt | Intensität nimmt zu</i></td></tr>
 <tr><td><code>notification/tawes</code></td><td>Was messen die Wetterstationen in der Umgebung gerade?</td><td><i>🌧️ Regen aus NW nähert sich – 22 mm/h gemessen, Ankunft in ca. 15 Minuten</i></td></tr>
 <tr><td><code>notification/tageswarnung</code></td><td>Warnungen die heute noch kommen – ideal für 07:00 Morgenroutine</td><td><i>📅 heute 16:00: ⚠️ GELB Gewitter</i></td></tr>
-<tr><td><code>notification/entwarnung</code></td><td>Einmalig wenn der Alarm endet</td><td><i>Entwarnung – kein Unwetter mehr aktiv</i></td></tr>
 </tbody></table>
 <p class="sl-hint"><b>Loxone Morgenroutine:</b> Zeitprogramm 07:00 → Gate auf <code>zamg/irgendwas_aktiv = 1</code> → Push mit <code>notification/tageswarnung</code>.</p>
 <p class="sl-hint"><b>Echtzeit-Alarm:</b> <code>alarm/gesamt</code> wechselt auf ≥1 → Push mit <code>notification/alle</code>.</p>
@@ -248,10 +255,16 @@ render_header('app_help');
 <summary>⚙️ System-Topics</summary>
 <div class="sl-details-body">
 <table class="sl-mqtt-tbl"><thead><tr><th>Topic</th><th>Werte</th><th>Bedeutung</th></tr></thead><tbody>
-<tr><td><code>status</code></td><td>OK / Error</td><td>Systemstatus</td></tr>
+<tr><td><code>status</code></td><td>OK / Error</td><td>Systemstatus als Klartext</td></tr>
 <tr><td><code>status/api_ok</code></td><td>0 / 1</td><td>0 = mind. eine API meldet Fehler</td></tr>
+<tr><td><code>status/api_fehler</code></td><td>Text</td><td>Fehlertext der fehlgeschlagenen APIs (leer = alles OK)</td></tr>
+<tr><td><code>status/zamg_ok</code></td><td>0 / 1</td><td>ZAMG-API erreichbar</td></tr>
+<tr><td><code>status/inca_ok</code></td><td>0 / 1</td><td>INCA-API erreichbar</td></tr>
+<tr><td><code>status/tawes_ok</code></td><td>0 / 1</td><td>TAWES-API erreichbar</td></tr>
 <tr><td><code>status/mqtt_reconnects</code></td><td>Zahl</td><td>MQTT-Reconnects seit Daemon-Start</td></tr>
+<tr><td><code>status/last_seen</code></td><td>Unix-TS</td><td>Letzter erfolgreicher Publish-Zeitstempel</td></tr>
 <tr><td><code>letzter_abruf_epoch</code></td><td>Unix-TS</td><td>Wenn &gt;10 Min nicht aktualisiert → Daemon prüfen</td></tr>
+<tr><td><code>letzter_abruf_datum</code></td><td>Text</td><td>Letzter Abruf als lesbares Datum (DD.MM.YYYY HH:MM:SS)</td></tr>
 </tbody></table>
 </div>
 </details>

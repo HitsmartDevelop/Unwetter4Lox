@@ -5,6 +5,22 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.48] – 2026-06-30
+
+### Behoben
+- **ETA-Extrapolation komplett nicht-funktional** (`_linreg_slope`): Guard war `n < 4` statt `n < 2` – mit weniger als 4 Punkten wurde immer Steigung 0 zurückgegeben. Folge: Trend-ETA und Beschleunigungserkennung (`stark_zunehmend`) feuerten nie. Fix: Minimum auf 2 Punkte reduziert.
+- **INCA Partial-Failure brach alle API-Calls ab**: Eine Exception in einem der 4 parallelen INCA-Calls (ff/fx/rr/pt) beendete den ganzen `as_completed`-Loop via `break`. Fix: pro-Future inner try/except – ein fehlgeschlagener Call lässt die anderen 3 laufen.
+- **Regen-Upstream-Konsens zu früh gesetzt**: `reg_up = 1` wurde sofort bei der ersten Upstream-Station mit Regen gesetzt, vor dem Konsens-Check. Folge: eine einzelne Station konnte INCA+TAWES Kombination freischalten → Level 2-3 ohne echten Konsens. Fix: `reg_up = 1` erst nach `len(r_start) >= _regen_min_konsens`.
+- **Plugin-Version im Header immer "?"**: `common.php` suchte `plugin.cfg` im Config-Verzeichnis statt im Plugin-Root. Fix: primärer Pfad `$lbpplugindir/plugin.cfg` mit Fallback.
+- **Cron-Zeit falsch**: `postroot.sh` schrieb `2 3 * * *` (03:02 Uhr) statt `0 3 * * *` (03:00 Uhr) für den täglichen Neustart.
+- **Daemon-Fallback als Root**: `postroot.sh` startete den Daemon als Root wenn `runuser` und `su` fehlschlugen – Sicherheitsproblem. Fix: Fallback entfernt, Warnung ausgegeben.
+- **`apt-get` in `postinstall.sh` ohne Root-Rechte**: `apt-get install python3-paho-mqtt` schlug als loxberry-User immer fehl. Fix: nur noch `pip3 install` (benötigt kein Root).
+- **UI zeigte `wind_kaskade_speed_kmh`, `wind_kaskade_eta_min`, `front_speed_kmh` nicht an**: Diese Felder waren in state.json vorhanden aber wurden in `app_status.php` nicht gerendert. Fix: Einträge ergänzt.
+- **`notification/entwarnung` existiert nicht**: War in README und Help als MQTT-Topic dokumentiert, wird vom Daemon aber nicht publiziert. Entwarnung läuft über `notification/alle` + `alarm/entwarnung`. Korrigiert.
+- **~10 MQTT Topics in README und Help fehlten**: `status/last_seen`, `status/api_fehler`, `status/api_ok`, `status/mqtt_reconnects`, `zamg/letzter_abruf`, `inca/letzter_abruf`, `tawes/upstream_zu_wenig`, `tawes/regen_konfidenz`, `tawes/front_speed_kmh`, `tawes/stationen_anzahl`, `tawes/api_ok` ergänzt.
+
+---
+
 ## [0.9.47] – 2026-06-30
 
 ### Geändert

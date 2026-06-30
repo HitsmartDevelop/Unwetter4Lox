@@ -558,7 +558,7 @@ def _bearing_to_name(b):
 
 def _linreg_slope(series):
     y = [v for v in series if v is not None]; n = len(y)
-    if n < 4: return 0.0
+    if n < 2: return 0.0  # Mindestens 2 Punkte für eine Steigung notwendig (vorher n<4 → ETA-Extrapolation und Beschleunigungscheck lieferten immer 0)
     xm = (n - 1) / 2.0; ym = sum(y) / n; denom = sum((i - xm)**2 for i in range(n))
     return sum((i - xm) * (v - ym) for i, v in enumerate(y)) / denom if denom != 0 else 0.0
 
@@ -751,8 +751,12 @@ def correlate_tawes(initial_history=False):
     for st in upstream:
         buf = list(TAWES_BUFFER.get(st['id'], []))
         for i in range(len(buf)-1, max(-1, len(buf)-4), -1):
-            if (buf[i].get('RR') or 0) > 0.1: r_start[st['id']] = -(len(buf)-1-i); reg_up = 1; break
-    if reg_up and len(r_start) >= max(1, math.ceil(len(upstream) * TAWES_MIN_ALARM_PCT / 100)):
+            if (buf[i].get('RR') or 0) > 0.1: r_start[st['id']] = -(len(buf)-1-i); break
+    # reg_up = 1 nur wenn Konsens-Schwelle erreicht – verhindert false-positive TAWES-Boost in build_alarm()
+    # (vorher: reg_up=1 bei erster Station mit Regen → INCA+TAWES-Kombination auch ohne Konsens)
+    _regen_min_konsens = max(1, math.ceil(len(upstream) * TAWES_MIN_ALARM_PCT / 100))
+    if len(r_start) >= _regen_min_konsens:
+        reg_up = 1
         for sid in r_start:
             m = max((b.get('RR') or 0 for b in list(TAWES_BUFFER[sid])[-3:]), default=0)
             if m*6 > r_up_mm: r_up_mm = round(m*6, 1)
@@ -939,9 +943,12 @@ def fetch_inca():
         _futs = {_ex.submit(_req, p): p for p in ('ff', 'fx', 'rr', 'pt')}
         try:
             for _fut in as_completed(_futs, timeout=20):
-                _raw[_futs[_fut]] = _fut.result()
+                try:
+                    _raw[_futs[_fut]] = _fut.result()
+                except Exception:
+                    pass  # Einzelner API-Fehler: Future-Exception isolieren, andere Calls laufen weiter
         except Exception:
-            pass
+            pass  # Timeout: bereits gesammelte Ergebnisse bleiben erhalten
     for p in ('ff', 'fx', 'rr', 'pt'):
         if p not in _raw:
             _raw[p] = None
@@ -1584,7 +1591,7 @@ def run():
             time.sleep(2)   # Nach SIGKILL: OS braucht Zeit Socket-Cleanup + Broker-Session-Release
     except Exception: pass
 
-    log.info(f'Unwetter4Lox v0.9.47 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
+    log.info(f'Unwetter4Lox v0.9.48 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
     log.info(f'Standort: LAT={LAT:.6f} LON={LON:.6f}')
     _typ_namen = {1:'wind',2:'regen',3:'schnee',4:'glatteis',5:'gewitter',6:'hitze',7:'kaelte',8:'hagel'}
     _aktiv_str = ', '.join(_typ_namen[t] for t in sorted(ZAMG_AKTIVE_TYPEN) if t in _typ_namen)

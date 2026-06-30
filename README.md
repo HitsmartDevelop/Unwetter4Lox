@@ -1,6 +1,6 @@
 # Unwetter4Lox
 
-**LoxBerry-Plugin für automatische Unwettererkennung und Wetterautomatisierung. Version 0.9.36**
+**LoxBerry-Plugin für automatische Unwettererkennung und Wetterautomatisierung. Version 0.9.48**
 
 Unwetter4Lox kombiniert drei offizielle österreichische Wetterdatenquellen der GeoSphere Austria und berechnet daraus einen einheitlichen Alarmstatus mit bis zu 30 Minuten Vorlaufzeit. Alle Daten werden via MQTT an den Loxone Miniserver geliefert – ein einziger Wert pro Kategorie reicht für zuverlässige Automatisierungen.
 
@@ -199,9 +199,13 @@ Standard-Präfix: `unwetter/` (in den Einstellungen änderbar). Alle Topics werd
 | Topic | Beschreibung | Werte |
 |:------|:-------------|:------|
 | `status` | Systemzustand | `OK` / `Error - [Quelle]` |
+| `status/last_seen` | Unix-Timestamp des letzten Loop-Durchlaufs (Heartbeat) | Epoch-Sekunden |
 | `status/zamg_ok` | ZAMG API erreichbar | `0` / `1` |
 | `status/inca_ok` | INCA API erreichbar | `0` / `1` |
 | `status/tawes_ok` | TAWES API erreichbar | `0` / `1` |
+| `status/mqtt_reconnects` | Anzahl bisheriger MQTT-Reconnects seit Daemon-Start | Ganzzahl |
+| `status/api_fehler` | Fehlerbeschreibung als Push-Text (leer = alles OK) | `ZAMG: API-Fehler \| INCA: API-Fehler` / `` |
+| `status/api_ok` | Alle APIs erreichbar | `0` / `1` |
 | `letzter_abruf_datum` | Zeitpunkt letzter Abruf | `07.06.2026 14:30:00` |
 | `letzter_abruf_epoch` | Unix-Timestamp letzter Abruf | `1749303000` |
 
@@ -231,6 +235,7 @@ Standard-Präfix: `unwetter/` (in den Einstellungen änderbar). Alle Topics werd
 | `zamg/max_stufe` | Höchste aktive Warnstufe | `0`–`4` |
 | `zamg/irgendwas_aktiv` | Mind. eine Warnung aktiv, bald (< 30 min) **oder** als Tageswarnung (< 8h) | `0` / `1` |
 | `zamg/akutwarnung` | Behördliche Akutwarnung (GWA) | `0` / `1` |
+| `zamg/letzter_abruf` | Zeitstempel des letzten ZAMG-Abrufs | Datum/Uhrzeit |
 | `zamg/{typ}/stufe` | Warnstufe je Wettertyp | `0`–`4` |
 | `zamg/{typ}/aktiv` | Warnung gerade aktiv | `0` / `1` |
 | `zamg/{typ}/bald` | Warnung beginnt in < 30 min | `0` / `1` |
@@ -260,6 +265,7 @@ Standard-Präfix: `unwetter/` (in den Einstellungen änderbar). Alle Topics werd
 | `inca/pt_name` | Niederschlagstyp jetzt (Text) | `Regen`, `Schnee`, … |
 | `inca/pt_bald` | Typ des nächsten Regens (Code) | wie `inca/pt` |
 | `inca/pt_bald_name` | Typ des nächsten Regens (Text) | z.B. `Regen` |
+| `inca/letzter_abruf` | Zeitstempel des letzten INCA-Abrufs | Datum/Uhrzeit |
 
 > `inca/bald_regen` löst **keinen** `alarm/regen`-Alarm aus – es ist ein Info-Topic ideal für Bewässerungssteuerung.
 
@@ -270,21 +276,26 @@ Standard-Präfix: `unwetter/` (in den Einstellungen änderbar). Alle Topics werd
 | `tawes/dominante_windrichtung` | Dominante Windrichtung (vektorgewichtet) | Grad 0–360 |
 | `tawes/dominante_windrichtung_name` | Windrichtung | `N`, `NO`, `O`, `SO`, `S`, `SW`, `W`, `NW` |
 | `tawes/upstream_aktiv` | Anzahl aktiver Upstream-Stationen | Ganzzahl |
+| `tawes/upstream_zu_wenig` | Zu wenige Upstream-Stationen für zuverlässigen Konsens | `0` / `1` |
 | `tawes/wind_upstream_kmh` | Max. Böen upstream (Rohwert, kein Konsens) | km/h |
 | `tawes/sturm_upstream` | Konsens-Sturm bestätigt (≥ 30% Upstream) | `0` / `1` |
-| `tawes/wind_kaskade` | Sturmfront erkannt: Böen an Upstream-Stationen nehmen deutlich zu (≥15% Steigerung, ≥40% Alarmschwelle) | `0` / `1` |
+| `tawes/wind_kaskade` | Sturmfront erkannt: Böen an Upstream-Stationen nehmen deutlich zu (≥15% Steigerung, ≥WIND_KASKADE_SCHWELLE_PCT% von BOEN_ALARM) | `0` / `1` |
 | `tawes/wind_kaskade_eta_min` | Geschätzte Ankunftszeit der Sturmfront | min / `-1` (unbekannt) |
 | `tawes/wind_kaskade_speed_kmh` | Stärkste Böe in der Kaskade | km/h |
 | `tawes/alpine_upstream` | Anzahl alpiner Upstream-Stationen (aus Konsens ausgeschlossen) | Ganzzahl |
 | `tawes/regen_upstream` | Regen aus Windrichtung (letzte 30 min) | `0` / `1` |
 | `tawes/regen_upstream_mm` | Max. Upstream-Regen-Intensität | mm/h |
 | `tawes/regen_eta_min` | Geschätzte Ankunftszeit Regenfront (Physik-ETA) | min / `-1` (kein Regen upstream) |
+| `tawes/regen_konfidenz` | Konfidenz der Regen-ETA-Berechnung | `0`–`100` |
+| `tawes/front_speed_kmh` | Berechnete Frontgeschwindigkeit | km/h / `0` (unbekannt) |
 | `tawes/regen_lokal` | Regen im Lokal-Umkreis | `0` / `1` |
 | `tawes/regen_lokal_mm` | Max. Regenintensität im Lokal-Umkreis | mm/h |
 | `tawes/regen_lokal_station` | Station die Lokal-Regen meldet | z.B. `GMUNDEN (12km) 8.4mm/h` |
 | `tawes/druck_trend` | Drucktendenz über letzte 20 Minuten. Werte unter -0.5 hPa/20min können auf eine nahende Front hinweisen | hPa/20min |
 | `tawes/gewitter_signal` | Reserviert – Blitzortung-Integration geplant | immer `0` |
-| `tawes/naechste_station_name` | Nächste Upstream-Station | Text |
+| `tawes/naechste_station` | Nächste Upstream-Station (Name, km, Richtung) | z.B. `WELS (22km) NW` |
+| `tawes/stationen_anzahl` | Anzahl aller bekannten Stationen im Umkreis | Ganzzahl |
+| `tawes/api_ok` | Letzter TAWES-Abruf erfolgreich | `0` / `1` |
 | `tawes/letztes_update` | Zeitstempel letzter TAWES-Abruf | Datum/Uhrzeit |
 
 ### Notifications (notification/)
@@ -298,7 +309,8 @@ Textmeldungen für Push-Benachrichtigungen – in Alltagssprache, auch ohne Mete
 | `notification/tawes` | Lagebericht der Umgebungsstationen: Was messen sie gerade? | `🌧️ Regen aus NW nähert sich – 22 mm/h in der Umgebung gemessen, Ankunft in ca. 15 Minuten` |
 | `notification/alle` | **Empfehlung für Loxone Push.** Vollständige Zusammenfassung: Was, Woher, Wie lange, Wie sicher. | `⚡ Gewitter wahrscheinlich (Warnstufe 2/3) \| Blitz und Donner erwartet \| Amtliche Warnung ORANGE (GeoSphere Austria) \| Warnung gültig bis Fr 22:00 \| Prognose-Zuverlässigkeit: sehr zuverlässig` |
 | `notification/tageswarnung` | ZAMG-Warnungen für die nächsten 8 Stunden – ideal für 07:00-Morgenroutine. | `📅 heute 16:00–heute 22:00 \| ⚠️ GELB Gewitter mit Blitz und Donner möglich \| Amtl. GeoSphere-Warnung` |
-| `notification/entwarnung` | Einmalig bei Alarmende. | `Entwarnung – kein Unwetter mehr aktiv` |
+
+> **Entwarnung:** Es gibt kein separates `notification/entwarnung`-Topic. Bei einem Übergang von `alarm/gesamt ≥ 1` auf `0` wird `alarm/entwarnung` einmalig auf `1` gesetzt und `notification/alle` enthält den Entwarnung-Text (`✅ Entwarnung – alle Wetterwarnungen aufgehoben.`).
 
 **Hinweis:** `notification/inca` und `notification/tawes` werden immer gesendet (auch ohne aktiven Alarm), damit Loxone eigenständig entscheiden kann, was angezeigt wird. Bei `alarm/gesamt = 0` enthält `notification/alle` den Tageswarnung-Text oder ist leer.
 

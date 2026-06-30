@@ -115,7 +115,12 @@ if (file_exists($tawes_cache)) {
 render_header('app_settings');
 ?>
 
-<?php if ($saved): flash_ok($L['MAIN.SAVED'] ?? '✅ Einstellungen gespeichert'); endif; ?>
+<?php if ($saved): flash_ok($L['MAIN.SAVED'] ?? '✅ Einstellungen gespeichert'); ?>
+<div class="sl-flash warn" style="margin-top:0.3rem">
+    ↺ Einstellungen geändert – bitte den Daemon neu starten damit alle Änderungen aktiv werden.
+    <a href="app_status.php" style="color:inherit;font-weight:700;margin-left:0.4rem">→ Zum Status / Restart</a>
+</div>
+<?php endif; ?>
 <?php if ($err):   flash_err($err); endif; ?>
 
 <form method="POST" class="sl-form">

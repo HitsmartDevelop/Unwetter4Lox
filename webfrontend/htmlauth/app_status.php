@@ -446,6 +446,29 @@ if ($_clog):
                 <span class="sl-info-val warn"><?= h($tawes['regen_lokal_station']) ?></span>
             </li>
             <?php endif; ?>
+            <?php
+            $wk_speed = (float)($tawes['wind_kaskade_speed_kmh'] ?? 0);
+            $wk_eta   = (int)($tawes['wind_kaskade_eta_min'] ?? -1);
+            $wk_aktiv = (int)($tawes['wind_kaskade'] ?? 0);
+            ?>
+            <?php if ($wk_aktiv || $wk_speed > 0): ?>
+            <li>
+                <span class="sl-info-key">💨 Wind-Kaskade</span>
+                <span class="sl-info-val alert">
+                    <?= number_format($wk_speed, 0) ?> km/h
+                    <?= $wk_eta >= 0 ? "– Ankunft in ~{$wk_eta} min" : '' ?>
+                </span>
+            </li>
+            <?php endif; ?>
+            <?php
+            $front_speed = (float)($tawes['front_speed_kmh'] ?? 0);
+            ?>
+            <?php if ($front_speed > 0): ?>
+            <li>
+                <span class="sl-info-key">Front-Geschwindigkeit</span>
+                <span class="sl-info-val"><?= number_format($front_speed, 0) ?> km/h</span>
+            </li>
+            <?php endif; ?>
             <li>
                 <span class="sl-info-key"><?= $L['MAIN.TAWES_GEWITTER'] ?? 'Gewitter-Signal' ?></span>
                 <span class="sl-info-val <?= $gewitter_sig ? 'alert' : '' ?>">

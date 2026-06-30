@@ -120,15 +120,13 @@ if [ -f "${DAEMONSCRIPT}" ] && [ -f "${CFGFILE}" ]; then
     if [ -n "$LAT" ] && [ -n "$LON" ]; then
         echo "<INFO> Standort konfiguriert (${LAT},${LON}) – starte Daemon..."
         if command -v runuser >/dev/null 2>&1; then
-            runuser -s /bin/bash -c "\"${DAEMONSCRIPT}\" restart >/dev/null 2>&1" loxberry \
+            runuser -u loxberry -- "${DAEMONSCRIPT}" restart >/dev/null 2>&1 \
                 && echo "<OK> Daemon als loxberry-User gestartet" \
                 || echo "<WARNING> Daemon-Start fehlgeschlagen – bitte manuell starten"
         elif su -s /bin/bash loxberry -c "\"${DAEMONSCRIPT}\" restart >/dev/null 2>&1" 2>/dev/null; then
             echo "<OK> Daemon als loxberry-User gestartet (su)"
         else
-            "${DAEMONSCRIPT}" restart >/dev/null 2>&1 \
-                && echo "<OK> Daemon gestartet" \
-                || echo "<WARNING> Daemon-Start fehlgeschlagen"
+            echo "<WARNING> Daemon-Start fehlgeschlagen – kein runuser/su verfügbar. Bitte manuell als loxberry-User starten."
         fi
     else
         echo "<INFO> Kein Standort konfiguriert – Daemon wird nach Konfiguration gestartet"
@@ -150,14 +148,14 @@ SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
 
 @reboot root sleep 120 && runuser -u loxberry -- ${DAEMONSCRIPT} restart >/dev/null 2>&1
-2 3 * * * root runuser -u loxberry -- ${DAEMONSCRIPT} restart >/dev/null 2>&1
+0 3 * * * root runuser -u loxberry -- ${DAEMONSCRIPT} restart >/dev/null 2>&1
 */5 * * * * root if [ -f "${PIDFILE}" ] && ! kill -0 "\$(cat ${PIDFILE})" 2>/dev/null; then rm -f "${PIDFILE}" "${STATEFILE}"; runuser -u loxberry -- ${DAEMONSCRIPT} start >/dev/null 2>&1; fi
 CRONEOF
     chmod 0644 "${CROND}"
     chown root:root "${CROND}" 2>/dev/null
     echo "<OK> Cron-Jobs angelegt: ${CROND}"
     echo "<OK>   @reboot  – Autostart 120s nach Systemstart"
-    echo "<OK>   03:02    – Täglicher Restart (bereinigt MQTT-Langzeitprobleme; 03:02 vermeidet Kollision mit Watchdog um 03:00)"
+    echo "<OK>   03:00    – Täglicher Restart (bereinigt MQTT-Langzeitprobleme)"
     echo "<OK>   */5 min  – Watchdog: State löschen + Neustart bei Daemon-Absturz"
 else
     echo "<WARNING> Daemon-Script nicht gefunden – Cron konnte nicht angelegt werden: ${DAEMONSCRIPT}"

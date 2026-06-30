@@ -9,7 +9,12 @@
  */
 
 // Plugin-Version aus plugin.cfg lesen
-$_pcfg_path = $lbpconfigdir . '/plugin.cfg';
+// plugin.cfg liegt im Plugin-Root ($lbpplugindir), nicht im Config-Verzeichnis ($lbpconfigdir)
+$_pcfg_path = $lbpplugindir . '/plugin.cfg';
+if (!file_exists($_pcfg_path)) {
+    // Fallback: eine Ebene über config/ (falls $lbpconfigdir gesetzt ist)
+    $_pcfg_path = dirname($lbpconfigdir) . '/plugin.cfg';
+}
 $_pcfg      = file_exists($_pcfg_path) ? parse_ini_file($_pcfg_path, true) : [];
 $PLUGIN_VERSION = $_pcfg['PLUGIN']['VERSION'] ?? '?';
 
