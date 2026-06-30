@@ -383,16 +383,17 @@ render_header('app_help');
 </details>
 
 <details class="sl-details-nested">
-<summary>Warum bekomme ich nicht bei jeder kleinen Windänderung eine neue Meldung?</summary>
+<summary>Warum bekomme ich während eines Unwetters nur wenige Meldungen?</summary>
 <div class="sl-details-body">
-<p><code>notification/alle</code> hat einen eingebauten <b>Spam-Schutz</b>: Eine neue Push-Nachricht wird nur gesendet wenn sich der Text tatsächlich ändert.</p>
-<p>Da Messwerte von Zyklus zu Zyklus leicht schwanken (z.B. 41 → 42 km/h), werden Zahlen in den Benachrichtigungstexten auf gröbere Stufen gerundet:</p>
+<p><code>notification/alle</code> hat einen eingebauten <b>Level-Gate</b>: Eine neue Push-Nachricht wird nur gesendet wenn sich das <b>Alarm-Level ändert</b> – also beim Übergang 0→1 (erster Alarm), 1→2 (Eskalation), 2→3 (Extremwarnung) oder bei einer Entwarnung (zurück auf 0).</p>
+<p>Solange das Level gleich bleibt (z.B. durchgehend Stufe 2), erscheint keine neue Meldung – auch wenn sich ETA-Minuten, km/h-Werte oder Sub-Alarme laufend aktualisieren. Die Details sind über <code>notification/tawes</code> und <code>notification/inca</code> jederzeit abrufbar.</p>
+<p>Zusätzlich werden Zahlenwerte in Texten auf gröbere Stufen gerundet, damit auch beim Level-Übergang die Formulierung stabil bleibt:</p>
 <ul>
     <li><b>Wind:</b> 10 km/h-Schritte – 41–49 km/h erscheinen alle als „40 km/h" oder „50 km/h"</li>
     <li><b>Regen:</b> 10 mm/h-Schritte – 8–14 mm/h erscheinen als „10 mm/h"</li>
     <li><b>ETA:</b> 5-Minuten-Schritte – 47 Minuten erscheint als „45 Minuten"</li>
 </ul>
-<p>Bleibt der Text identisch, kommt alle 30 Minuten ein stiller Heartbeat (für MQTT-Reconnect-Fälle). Die Alarm-Berechnung selbst bleibt von der Rundung unberührt.</p>
+<p>Alle 30 Minuten erscheint ein stiller Heartbeat-Publish (für MQTT-Reconnect-Fälle). Die Alarm-Berechnung selbst bleibt von der Rundung unberührt.</p>
 </div>
 </details>
 

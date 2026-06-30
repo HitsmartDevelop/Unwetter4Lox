@@ -302,7 +302,7 @@ Textmeldungen für Push-Benachrichtigungen – in Alltagssprache, auch ohne Mete
 
 **Hinweis:** `notification/inca` und `notification/tawes` werden immer gesendet (auch ohne aktiven Alarm), damit Loxone eigenständig entscheiden kann, was angezeigt wird. Bei `alarm/gesamt = 0` enthält `notification/alle` den Tageswarnung-Text oder ist leer.
 
-**Spam-Schutz für `notification/alle`:** Eine neue Push-Nachricht wird nur gesendet wenn sich der Text tatsächlich ändert. Messwerte in den Texten werden auf gröbere Stufen gerundet (Wind: 10 km/h-Schritte, Regen: 10 mm/h-Schritte, ETA: 5-Minuten-Schritte), sodass kleinere Schwankungen keine neue Meldung auslösen. Bleibt der Text identisch, erscheint alle 30 Minuten ein stiller Heartbeat-Publish (für MQTT-Reconnect-Fälle).
+**Spam-Schutz für `notification/alle`:** Eine neue Push-Nachricht wird nur gesendet wenn sich das **Alarm-Level ändert** (z. B. 0→1, 1→2, 2→3 oder zurück). Detailänderungen innerhalb desselben Levels – aktuelle km/h-Werte, ETA-Minuten, Sub-Alarm-Texte – lösen keine neue Meldung aus. Zusätzlich runden die Notification-Texte Messwerte auf gröbere Stufen (Wind: 10 km/h, Regen: 10 mm/h, ETA: 5 Min.), damit auch bei einem Level-Übergang die Formulierung stabil bleibt. Alle 30 Minuten erscheint ein stiller Heartbeat-Publish (MQTT-Reconnect-Robustheit).
 
 ---
 

@@ -5,6 +5,13 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.47] – 2026-06-30
+
+### Geändert
+- **Notification-Gate auf Alarm-Level-Basis**: `notification/alle` wird nur noch publiziert wenn sich das Alarm-Level ändert (0→1, 1→2, 2→3 oder zurück). Detail-Änderungen innerhalb desselben Levels (aktuelle Windgeschwindigkeit, ETA-Minuten, Sub-Alarm-Text) lösen keine neue Push-Meldung mehr aus. Der 30-Minuten-Heartbeat bleibt erhalten (MQTT-Reconnect-Robustheit). Folge: statt dutzender Meldungen pro Unwetterereignis erscheint die Zusammenfassung nur bei echten Lage-Eskalationen oder -Entschärfungen.
+
+---
+
 ## [0.9.46] – 2026-06-29
 
 ### Geändert
