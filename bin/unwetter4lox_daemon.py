@@ -400,6 +400,7 @@ _last_hard_reset          = 0.0   # Cooldown-Schutz: verhindert mqtt_connect()-D
 _prev_notif_alle          = ''    # Spam-Gate: letzter publizierter notification/alle Text (nur für Log/Debug)
 _prev_notif_alle_ts       = 0.0   # Zeitstempel der letzten notification/alle Veröffentlichung
 _prev_alarm_gesamt        = -1    # Spam-Gate: letztes publiziertes Alarm-Level (−1 = noch nie publiziert)
+_prev_zusammenfassung     = ''    # Letzter alarm/zusammenfassung Text – für Änderungs-Log
 
 # RC-Code Bedeutungen (MQTT 3.1.1 CONNACK + paho-interne Disconnect-Codes)
 _MQTT_RC = {
@@ -1431,7 +1432,7 @@ def save_state(data):
         log.warning(f'save_state Fehler (State-Datei nicht aktualisiert): {e}')
 
 def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=None):
-    global _prev_notif_alle, _prev_notif_alle_ts, _prev_alarm_gesamt
+    global _prev_notif_alle, _prev_notif_alle_ts, _prev_alarm_gesamt, _prev_zusammenfassung
     now = datetime.now().astimezone(); ts_iso = now.strftime('%d.%m.%Y %H:%M:%S'); ts_epoch = int(now.timestamp())
     publish('letzter_abruf_datum',  ts_iso); publish('letzter_abruf_epoch', ts_epoch); publish('status/last_seen', ts_epoch)
     publish('status', L['status_ok'] if status_msg == 'OK' else L['status_err'].format(v=status_msg), retain=True)
@@ -1529,6 +1530,15 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
         # Kein Alarm: Tageswarnung weiterleiten wenn vorhanden, sonst leer
         notif_alle = notif_tages if notif_tages else ''
 
+    # alarm/zusammenfassung Änderung im Log festhalten (Alarm aktiv → immer, Alarm=0 → nur bei Änderung)
+    _zusf_aktuell = (alarm or {}).get('zusammenfassung', '')
+    if _zusf_aktuell != _prev_zusammenfassung:
+        if a_ges >= 1:
+            log.info(f'[Status] {_zusf_aktuell}')
+        elif _prev_zusammenfassung:
+            log.info('[Status] Alarm aufgehoben – keine aktive Warnung')
+        _prev_zusammenfassung = _zusf_aktuell
+
     # Spam-Gate: nur publizieren wenn sich Alarm-LEVEL ändert (0→1, 1→2 usw.) oder 30-Min-Heartbeat
     # Detailänderungen innerhalb des gleichen Levels (ETA, km/h, Sub-Alarm-Text) lösen KEINE neue Push-Meldung aus
     _now = time.time()
@@ -1537,7 +1547,9 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
     if _level_changed or _heartbeat:
         publish('notification/alle', notif_alle)
         if _level_changed:
-            log.info(f'notification/alle: Level {_prev_alarm_gesamt}→{a_ges} | {notif_alle[:80]}')
+            log.info(f'[Notification] Level {_prev_alarm_gesamt}→{a_ges} | {notif_alle}')
+        else:
+            log.debug(f'[Notification] Heartbeat (Level {a_ges} unverändert) | {notif_alle}')
         _prev_alarm_gesamt  = a_ges
         _prev_notif_alle    = notif_alle
         _prev_notif_alle_ts = _now
@@ -1618,7 +1630,7 @@ def run():
             time.sleep(2)
     except Exception: pass
 
-    log.info(f'Unwetter4Lox v0.9.53 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
+    log.info(f'Unwetter4Lox v0.9.54 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
     log.info(f'Standort: LAT={LAT:.6f} LON={LON:.6f}')
     _typ_namen = {1:'wind',2:'regen',3:'schnee',4:'glatteis',5:'gewitter',6:'hitze',7:'kaelte',8:'hagel'}
     _aktiv_str = ', '.join(_typ_namen[t] for t in sorted(ZAMG_AKTIVE_TYPEN) if t in _typ_namen)

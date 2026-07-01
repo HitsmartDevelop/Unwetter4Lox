@@ -5,6 +5,17 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.54] – 2026-07-01
+
+### Neu
+- **Alarm-Logging verbessert**: Notification- und Alarm-Texte werden jetzt vollständig im Log sichtbar:
+  - `[Status] ...` – bei jeder Änderung der `alarm/zusammenfassung` wenn Alarm aktiv (inkl. ETA, km/h, Quelle). Macht die Alarmhistorie im Log nachvollziehbar.
+  - `[Notification] Level X→Y | ...` – vollständiger `notification/alle` Text bei Level-Änderung (war: auf 80 Zeichen abgeschnitten).
+  - `[Notification] Heartbeat ...` – stiller 30-Min-Publish als DEBUG sichtbar (kein Rauschen in INFO).
+  - `[Status] Alarm aufgehoben` – expliziter Eintrag wenn Alarm von ≥1 auf 0 fällt.
+
+---
+
 ## [0.9.53] – 2026-07-01
 
 ### Behoben
