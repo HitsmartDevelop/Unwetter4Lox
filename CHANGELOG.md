@@ -5,6 +5,18 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.59] – 2026-07-01
+
+### Behoben
+- **KRITISCH: `notification/alle` bei aktivem Alarm leer oder falsch**: Wenn `alarm/gesamt >= 1` und `zusammenfassung` nicht leer war, feuerte der `else`-Zweig und überschrieb `notif_alle` mit dem Tageswarnungstext oder einem leeren String. Damit wurde `notification/alle` während aktiver Alarme entweder leer oder zeigte die Tagesvorschau statt des Alarmtexts. Fix: if/elif/else-Kette korrigiert – `elif` und `else` greifen nur noch wenn `a_ges == 0`.
+- **ETA-Physik (TAWES Regenfront): FFX statt FF für Reisezeitberechnung**: `eta_physik` verwendete `w_up_kmh` (max FFX aus Upstream-Stationen) zur Berechnung der Frontankunftszeit – identisches Problem wie die in v0.9.57 korrigierte Kaskade-ETA. Fix: `FF_kmh` der nächsten Upstream-Station mit Regen als Frontgeschwindigkeit; Fallback 65% der Böe.
+- **`front_speed_kmh`: FFX statt FF publiziert**: Das MQTT-Topic `tawes/front_speed_kmh` publizierte `w_up_kmh` (FFX) als Frontgeschwindigkeit, obwohl die Kaskade seit v0.9.57 korrekt FF verwendet. Fix: `wk_front_kmh` (FF aus Kaskaden-Berechnung) wird nun publiziert.
+- **INCA `fx`-Serie: NaN-Werte nicht gefiltert**: Analog zum in v0.9.57 behobenen `rr`-Bug fehlte der `math.isnan`-Check in der `fx`-Listencomprehension. `float(NaN) * 3.6 = NaN` konnte in die Böen-Serie gelangen. Fix: NaN-Filter ergänzt.
+- **INCA `pt`-Serie: `int(NaN)` → `ValueError`**: `int(float('nan'))` wirft in Python einen `ValueError`. Fix: NaN-Guard vor `int()` ergänzt, Fallback = 255 (kein Niederschlagstyp).
+- **User-Agent: Version fest auf `0.9.4` codiert**: Alle API-Anfragen identifizierten sich als `Unwetter4Lox/0.9.4`. Fix: `DAEMON_VERSION`-Konstante am Dateianfang eingeführt, User-Agent und Start-Log nutzen diese dynamisch.
+
+---
+
 ## [0.9.58] – 2026-07-01
 
 ### Behoben

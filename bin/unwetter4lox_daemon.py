@@ -1,4 +1,5 @@
-"""Unwetter4Lox Daemon v0.9.29 – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
+"""Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
+DAEMON_VERSION = '0.9.59'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
 from logging.handlers import RotatingFileHandler
 from datetime import datetime, timezone, timedelta
@@ -514,7 +515,7 @@ def publish(topic, value, retain=True):
 def fetch_json(url, provider):
     log.debug(f'[{provider}] → GET {url}')
     try:
-        req = urllib.request.Request(url, headers={'User-Agent': 'Unwetter4Lox/0.9.4'})
+        req = urllib.request.Request(url, headers={'User-Agent': f'Unwetter4Lox/{DAEMON_VERSION}'})
         with urllib.request.urlopen(req, timeout=15) as r:
             raw = r.read().decode()
             data = json.loads(raw)
@@ -720,7 +721,7 @@ def correlate_tawes(initial_history=False):
     # Wind-Kaskade: zunehmende Böen an Upstream-Stationen → Sturmfront nähert sich
     # Trigger: mind. 2 Tal-Stationen (keine Alpinstationen!) >= Kaskaden-Schwelle UND Böen um >= 15% gestiegen (letzten 20 Min)
     # → alarm/wind=1 als Vorwarnung auch ohne Konsens (sturm_upstream=0)
-    wk = 0; wk_eta = -1; wk_speed = 0.0
+    wk = 0; wk_eta = -1; wk_speed = 0.0; wk_front_kmh = 0.0
     _kask_frac = TAWES_KASKADE_PCT / 100.0
     if not sturm_up and w_up_kmh >= BOEN_ALARM * _kask_frac:
         kask_st = []
@@ -747,6 +748,7 @@ def correlate_tawes(initial_history=False):
             nearest_kask = min(kask_st, key=lambda x: x['dist_km'])
             # Frontgeschwindigkeit = mittl. Wind (FF), Fallback: 65% der Böe (empirisch)
             front_kmh = nearest_kask.get('ff') or (nearest_kask['ffx'] * 0.65)
+            wk_front_kmh = round(front_kmh, 1)
             if front_kmh >= 5:
                 wk_eta = max(0, round(nearest_kask['dist_km'] / (front_kmh / 60)))
             log.debug(f'[TAWES wind_kaskade] {len(kask_st)} Stationen zunehmend | stärkste: {wk_speed}km/h | ETA: {wk_eta}min')
@@ -805,7 +807,9 @@ def correlate_tawes(initial_history=False):
         )
         if up_mit_regen:
             naechste = up_mit_regen[0]
-            eta_physik = max(0, round(naechste['dist_km'] / (w_up_kmh / 60)))
+            # FF (mittl. Wind) als Frontgeschwindigkeit – konsistent mit Kaskade-ETA; Fallback: 65% der Böe
+            _front_kmh_p = naechste.get('FF_kmh') or (w_up_kmh * 0.65)
+            eta_physik = max(0, round(naechste['dist_km'] / (_front_kmh_p / 60)))
             eta_physik_station = f'{naechste["name"]} ({naechste["dist_km"]:.0f}km)'
 
     ns = upstream[0] if upstream else (nearby[0] if nearby else None)
@@ -832,7 +836,7 @@ def correlate_tawes(initial_history=False):
         'druck_trend': druck_trend,
         'gewitter_signal': 0,   # Reserviert – Blitzortung-Integration geplant
         'regen_konfidenz': 0,   # Reserviert – wird durch alarm/konfidenz abgedeckt
-        'front_speed_kmh': round(w_up_kmh, 1) if wk else 0,  # Frontgeschwindigkeit bei Kaskade
+        'front_speed_kmh': wk_front_kmh if wk else 0,  # Frontgeschwindigkeit bei Kaskade (FF, nicht FFX)
         'alle_stationen': all_st, '_api_ok': True,
     }
 
@@ -995,7 +999,7 @@ def fetch_inca():
         if param == 'ff':
             res['ff_jetzt'] = round(float(values[0]) * 3.6, 1) if values and values[0] is not None else 0.0
         elif param == 'fx':
-            serie = [round(float(v) * 3.6, 1) for v in values[:n_steps] if v is not None]
+            serie = [round(float(v) * 3.6, 1) for v in values[:n_steps] if v is not None and not (isinstance(v, float) and math.isnan(v))]
             res['fx_jetzt'] = serie[0] if serie else 0.0
             m30 = m60 = 0.0
             for i, ts in enumerate(ts_list[:n_steps]):
@@ -1029,7 +1033,7 @@ def fetch_inca():
                     res['_regen_idx'] = i
                     break
         elif param == 'pt':
-            serie = [int(v) if v is not None else 255 for v in values[:n_steps]]
+            serie = [int(v) if v is not None and not (isinstance(v, float) and math.isnan(v)) else 255 for v in values[:n_steps]]
             res['pt_jetzt'] = serie[0] if serie else 255
             res['pt_name'] = PT_NAME.get(res['pt_jetzt'], 'unbekannt')
             ri = res.get('_regen_idx', -1)
@@ -1538,9 +1542,11 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
             if zamg_txt and zamg_txt not in notif_alle:
                 notif_alle = (notif_alle + ' | ' + zamg_txt) if notif_alle else zamg_txt
     # Fallback: Alarm vorhanden aber zusammenfassung leer (sollte nicht passieren, aber sicher ist sicher)
-    if a_ges >= 1 and not notif_alle:
-        notif_alle = f'⚠️ Unwetter-Alarm (Stufe {a_ges}/3) – Details in alarm/zusammenfassung'
-        log.warning(f'notification/alle: Fallback-Text (zusammenfassung war leer bei alarm={a_ges})')
+    if a_ges >= 1:
+        # Fallback wenn zusammenfassung leer (sollte nicht passieren)
+        if not notif_alle:
+            notif_alle = f'⚠️ Unwetter-Alarm (Stufe {a_ges}/3) – Details in alarm/zusammenfassung'
+            log.warning(f'notification/alle: Fallback-Text (zusammenfassung war leer bei alarm={a_ges})')
     elif entw:
         notif_alle = L['entwarnung']
     else:
@@ -1658,7 +1664,7 @@ def run():
             time.sleep(2)
     except Exception: pass
 
-    log.info(f'Unwetter4Lox v0.9.58 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
+    log.info(f'Unwetter4Lox v{DAEMON_VERSION} gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
     log.info(f'Standort: LAT={LAT:.6f} LON={LON:.6f}')
     _typ_namen = {1:'wind',2:'regen',3:'schnee',4:'glatteis',5:'gewitter',6:'hitze',7:'kaelte',8:'hagel'}
     _aktiv_str = ', '.join(_typ_namen[t] for t in sorted(ZAMG_AKTIVE_TYPEN) if t in _typ_namen)
@@ -1683,7 +1689,7 @@ def run():
     _saved_ges = int((st.get('alarm') or {}).get('gesamt', -1))
     if _saved_ges >= 0:
         _prev_alarm_gesamt = _saved_ges
-        log.info(f'notification/alle Gate: Letzter Alarm-Level {_saved_ges} aus State geladen – kein Re-Publish bei gleichem Level')
+        log.info(f'alarm/zusammenfassung Gate: Letzter Alarm-Level {_saved_ges} aus State geladen – kein Re-Publish bei gleichem Level')
 
     # Initiale MQTT-Verbindung
     if not mqtt_connect():
