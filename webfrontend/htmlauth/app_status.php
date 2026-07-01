@@ -231,7 +231,7 @@ foreach ($cat_keys as $key):
             <div class="sl-daemon-btns">
 <?php if ($daemon_running): ?>
                 <button id="btn-restart" class="sl-btn primary sm">↺ Restart</button>
-                <a href="ajax.php?action=stop" class="sl-btn danger sm">■ Stop</a>
+                <button class="sl-btn danger sm" onclick="if(confirm('Daemon wirklich stoppen? Er startet erst wieder manuell oder per Watchdog (5 Min).')) fetch('ajax.php?action=stop_json').then(function(){setTimeout(function(){location.reload()},1500)})">■ Stop</button>
 <?php else: ?>
                 <button id="btn-start" class="sl-btn success sm" <?= !$coords_set ? 'disabled' : '' ?>>▶ Start</button>
 <?php endif; ?>

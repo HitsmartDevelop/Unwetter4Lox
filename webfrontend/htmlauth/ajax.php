@@ -10,7 +10,7 @@ if ($action === 'geocode') {
     if (!$q) { echo json_encode(['error'=>'Keine Adresse angegeben']); exit; }
     
     $url = "https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" . urlencode($q);
-    $opts = ['http' => ['header' => "User-Agent: Unwetter4Lox-Plugin\r\n"]];
+    $opts = ['http' => ['header' => "User-Agent: Unwetter4Lox-Plugin\r\n", 'timeout' => 10]];
     $context = stream_context_create($opts);
     $res = @file_get_contents($url, false, $context);
     $data = json_decode($res, true);

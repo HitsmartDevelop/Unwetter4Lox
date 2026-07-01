@@ -5,6 +5,22 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.50] – 2026-07-01
+
+### Behoben
+- **Watchdog löschte `state.json`** (kritisch): Der Cron-Watchdog (`*/5 * * * *`) löschte bei einem Daemon-Absturz die `state.json` mit – damit wurde `_prev_alarm_gesamt` beim Neustart gelöscht und der v0.9.49-Fix zur Notification-Spam-Verhinderung unwirksam. Fix: `state.json` wird im Watchdog nicht mehr gelöscht (nur noch `daemon.pid`).
+- **Watchdog Race Condition mit 03:00-Restart**: Falls der Watchdog (xx:05) kurz nach dem täglichen Neustart (03:00) feuerte, konnte er einen soeben gestarteten Daemon als "abgestürzt" erkennen und einen Doppelstart auslösen. Fix: Watchdog wartet 15 Sekunden nach PID-Erkennung und prüft via `pgrep` ob der Prozess wirklich noch fehlt, bevor er neustartet.
+- **Hard-Reset-Cooldown fehlte**: Bei dauerhafter Broker-Nichterreichbarkeit (>5 Min) wurde `mqtt_connect()` bei jedem Loop-Zyklus aufgerufen – potentielle Socket-Akkumulation. Fix: `_last_hard_reset`-Cooldown von 5 Minuten zwischen Hard-Resets.
+- **`save_state()` schluckte Fehler stumm**: Exceptions beim JSON-Schreiben (z.B. NaN-Werte durch `allow_nan=False`) wurden mit `except: pass` unterdrückt – State-Verlust ohne jede Log-Ausgabe. Fix: `log.warning()` bei Fehler.
+- **LAT/LON-Crash beim Daemon-Start**: `float()` auf ungültige Koordinaten aus der Config warf `ValueError` ohne try/except – Daemon crashte mit unkontrolliertem Traceback. Fix: try/except mit `log.critical()` + `sys.exit(1)`.
+- **Session-Log wuchs unbegrenzt**: Langzeit-Betrieb (Wochen ohne Restart) ließ die Log-Session-Datei auf hunderte MB wachsen – Hauptgrund für den täglichen 03:00-Restart. Fix: `RotatingFileHandler` (max 10 MB, 3 Backups) statt `FileHandler`.
+- **CSRF-Schutz fehlte in Einstellungen**: Das Settings-Formular validierte keinen CSRF-Token. Fix: Token-Generierung war bereits in `common.php` vorhanden – nun auch als Hidden-Input im Formular und Validierung beim POST-Handler.
+- **Koordinaten-Bereichsprüfung fehlte**: Settings-Formular akzeptierte beliebige Zahlenwerte für LAT/LON (z.B. 9999). Fix: Prüfung ob LAT ∈ [-90, 90] und LON ∈ [-180, 180].
+- **Stop-Button ohne Bestätigung**: Direkter `<a href>`-Link für Stop konnte versehentlich angeklickt werden. Fix: `<button>` mit `confirm()`-Dialog und AJAX-Call statt Seitennavigation.
+- **Geocoding-Timeout fehlte**: Nominatim-API-Call in `ajax.php` (action=geocode) hatte keinen HTTP-Timeout – konnte PHP-Request bis zu 30s blockieren. Fix: `timeout=10` ergänzt.
+
+---
+
 ## [0.9.49] – 2026-07-01
 
 ### Behoben

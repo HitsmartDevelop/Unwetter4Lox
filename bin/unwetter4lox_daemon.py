@@ -1,5 +1,6 @@
 """Unwetter4Lox Daemon v0.9.29 – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
+from logging.handlers import RotatingFileHandler
 from datetime import datetime, timezone, timedelta
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -74,7 +75,7 @@ def _init_file_logger():
     _make_stable_log_link(logfile)
     root = logging.getLogger()
     for h in root.handlers[:]: root.removeHandler(h)
-    _fh = logging.FileHandler(logfile, mode='a', encoding='utf-8')
+    _fh = RotatingFileHandler(logfile, mode='a', encoding='utf-8', maxBytes=10*1024*1024, backupCount=3)
     _fh.setFormatter(LoxBerryFormatter())
     logging.basicConfig(level=_lb_level_to_python(CURRENT_LOGLEVEL), handlers=[_fh])
     return logging.getLogger('unwetter4lox'), logfile
@@ -144,15 +145,23 @@ if not _lat_raw or not _lon_raw:
     log.critical('STANDORT NICHT KONFIGURIERT!')
     sys.exit(1)
 
-LAT          = float(_lat_raw.replace(',', '.'))
-LON          = float(_lon_raw.replace(',', '.'))
+try:
+    LAT = float(_lat_raw.replace(',', '.'))
+    LON = float(_lon_raw.replace(',', '.'))
+except ValueError as e:
+    log.critical(f'Ungültige Koordinaten in Config: {e} (LAT={_lat_raw!r}, LON={_lon_raw!r})')
+    sys.exit(1)
 INTERVAL       = int(get_cfg('SCHEDULE', 'INTERVAL',       '300'))
 # Per-API-Intervalle: Fallback auf INTERVAL wenn nicht konfiguriert
 ZAMG_INTERVAL  = max(60,  min(3600, int(get_cfg('SCHEDULE', 'ZAMG_INTERVAL',  str(INTERVAL)))))
 INCA_INTERVAL  = max(60,  min(3600, int(get_cfg('SCHEDULE', 'INCA_INTERVAL',  str(INTERVAL)))))
 TAWES_INTERVAL = max(120, min(3600, int(get_cfg('SCHEDULE', 'TAWES_INTERVAL', '480'))))
-BOEN_ALARM   = float(get_cfg('THRESHOLDS',   'BOEN_ALARM',        '60'))
-REGEN_ALARM  = float(get_cfg('THRESHOLDS',   'REGEN_ALARM',       '10.0'))
+try:
+    BOEN_ALARM  = float(get_cfg('THRESHOLDS', 'BOEN_ALARM',  '60'))
+    REGEN_ALARM = float(get_cfg('THRESHOLDS', 'REGEN_ALARM', '10.0'))
+except ValueError:
+    BOEN_ALARM  = 60.0; REGEN_ALARM = 10.0
+    log.warning('THRESHOLDS: Ungültige Werte in Config – Standardwerte BOEN=60, REGEN=10 werden verwendet')
 ZAMG_ENABLED   = get_cfg('ZAMG', 'ENABLED',           '1') == '1'
 INCA_ENABLED   = get_cfg('INCA', 'ENABLED',           '1') == '1'
 INCA_HORIZON   = max(15, min(60, int(get_cfg('INCA', 'HORIZON_MINUTES', '60'))))
@@ -387,6 +396,7 @@ _mqtt_reconnect_count     = 0
 _last_successful_publish  = 0.0   # Watchdog: wann hat zuletzt ein Publish geklappt
 _disconnect_since         = 0.0   # Watchdog: seit wann sind wir getrennt
 _first_disco_time         = 0.0   # Zeit des ERSTEN Disconnects – nur bei rc=0 (Connect) zurückgesetzt
+_last_hard_reset          = 0.0   # Cooldown-Schutz: verhindert mqtt_connect()-Dauerschleifen bei Broker-Ausfall
 _prev_notif_alle          = ''    # Spam-Gate: letzter publizierter notification/alle Text (nur für Log/Debug)
 _prev_notif_alle_ts       = 0.0   # Zeitstempel der letzten notification/alle Veröffentlichung
 _prev_alarm_gesamt        = -1    # Spam-Gate: letztes publiziertes Alarm-Level (−1 = noch nie publiziert)
@@ -1406,7 +1416,8 @@ def save_state(data):
         tmp = STATE_FILE + '.tmp'
         with open(tmp, 'w', encoding='utf-8') as f: json.dump(data, f, ensure_ascii=False, indent=2, allow_nan=False)
         os.replace(tmp, STATE_FILE)
-    except: pass
+    except Exception as e:
+        log.warning(f'save_state Fehler (State-Datei nicht aktualisiert): {e}')
 
 def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=None):
     global _prev_notif_alle, _prev_notif_alle_ts, _prev_alarm_gesamt
@@ -1596,7 +1607,7 @@ def run():
             time.sleep(2)
     except Exception: pass
 
-    log.info(f'Unwetter4Lox v0.9.49 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
+    log.info(f'Unwetter4Lox v0.9.50 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
     log.info(f'Standort: LAT={LAT:.6f} LON={LON:.6f}')
     _typ_namen = {1:'wind',2:'regen',3:'schnee',4:'glatteis',5:'gewitter',6:'hitze',7:'kaelte',8:'hagel'}
     _aktiv_str = ', '.join(_typ_namen[t] for t in sorted(ZAMG_AKTIVE_TYPEN) if t in _typ_namen)
@@ -1627,7 +1638,7 @@ def run():
     if not mqtt_connect():
         log.warning('MQTT: Startverbindung fehlgeschlagen – Daemon läuft weiter, Reconnect folgt im nächsten Zyklus')
 
-    global _first_disco_time
+    global _first_disco_time, _last_hard_reset
     first = True; last_zamg = 0; last_inca = 0; last_tawes = 0
     zamg = {}; inca = {}; tawes = st.get('tawes', {}); prev_alarm = st.get('alarm', {})
 
@@ -1655,8 +1666,9 @@ def run():
                 elapsed_disco = now - _disconnect_since if _disconnect_since > 0 else 0
                 log.info(f'MQTT: Warte auf Verbindung (seit {elapsed_disco:.0f}s getrennt, '
                          f'RC=7-Serie seit {total_disco:.0f}s, Reconnects: {_mqtt_reconnect_count})')
-                if elapsed_disco > 300:
+                if elapsed_disco > 300 and (now - _last_hard_reset) > 300:
                     log.warning(f'MQTT: {elapsed_disco/60:.1f}min getrennt – Hard Reset')
+                    _last_hard_reset = now
                     mqtt_connect()
             else:
                 # Verbunden: nach 120s Stabilität Disco-Serie als beendet markieren
@@ -1668,11 +1680,13 @@ def run():
                     )
                     _first_disco_time = 0.0
                 elif (_last_successful_publish > 0 and
-                      (now - _last_successful_publish) > MQTT_WATCHDOG_TIMEOUT):
+                      (now - _last_successful_publish) > MQTT_WATCHDOG_TIMEOUT and
+                      (now - _last_hard_reset) > 300):
                     log.warning(
                         f'MQTT-Watchdog: Kein Publish seit {(now-_last_successful_publish)/60:.0f}min '
                         f'– Hard Reset (Reconnects gesamt: {_mqtt_reconnect_count})'
                     )
+                    _last_hard_reset = now
                     mqtt_connect()
 
             status = 'OK'

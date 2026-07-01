@@ -15,73 +15,83 @@ $err     = '';
 
 // ── POST speichern ──
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $use_lb_new = isset($_POST['use_lb_mqtt']) ? '1' : '0';
-    $zamg_en    = isset($_POST['zamg_enabled'])  ? '1' : '0';
-    $inca_en    = isset($_POST['inca_enabled'])   ? '1' : '0';
-    $tawes_en   = isset($_POST['tawes_enabled'])  ? '1' : '0';
-
-    // Koordinaten normalisieren (Komma → Punkt, österreichische Eingabe)
-    $lat = (float)str_replace(',', '.', trim($_POST['lat'] ?? '0'));
-    $lon = (float)str_replace(',', '.', trim($_POST['lon'] ?? '0'));
-
-    $c  = "[LOCATION]\n";
-    $c .= 'LAT='          . number_format($lat, 6, '.', '')                                   . "\n";
-    $c .= 'LON='          . number_format($lon, 6, '.', '')                                   . "\n";
-    $c .= 'NAME='         . strip_tags(trim($_POST['name']         ?? 'Mein Zuhause'))         . "\n\n";
-
-    $c .= "[MQTT]\n";
-    $c .= "USE_LOXBERRY_MQTT={$use_lb_new}\n";
-    $c .= 'BROKER='       . strip_tags(trim($_POST['broker']       ?? '127.0.0.1'))            . "\n";
-    $c .= 'PORT='         . intval($_POST['port']                  ?? 1883)                   . "\n";
-    $c .= 'USER='         . strip_tags(trim($_POST['mqtt_user']    ?? ''))                     . "\n";
-    $c .= 'PASS='         . strip_tags(trim($_POST['mqtt_pass']    ?? ''))                     . "\n";
-    $c .= 'TOPIC_PREFIX=' . strip_tags(trim($_POST['topic_prefix'] ?? 'unwetter'))             . "\n\n";
-
-    // ZAMG Warntypen: Checkboxen → kommagetrennte IDs
-    $zamg_alle_ids = [1=>'wind',2=>'regen',3=>'schnee',4=>'glatteis',5=>'gewitter',6=>'hitze',7=>'kaelte',8=>'hagel'];
-    $zamg_typen_ids = [];
-    foreach ($zamg_alle_ids as $id => $name) {
-        if (isset($_POST["zamg_typ_{$id}"])) $zamg_typen_ids[] = $id;
-    }
-    if (empty($zamg_typen_ids)) $zamg_typen_ids = [1,2,3,4,5,8]; // Mindest-Default
-
-    $c .= "[ZAMG]\n";
-    $c .= "ENABLED={$zamg_en}\n";
-    $c .= 'AKTIVE_TYPEN=' . implode(',', $zamg_typen_ids)                                     . "\n\n";
-
-    $c .= "[INCA]\n";
-    $c .= "ENABLED={$inca_en}\n";
-    $c .= 'HORIZON_MINUTES=' . max(15, min(60, intval($_POST['inca_horizon'] ?? 60)))          . "\n\n";
-
-    $c .= "[SCHEDULE]\n";
-    $c .= 'INTERVAL='       . max(60, min(3600, intval($_POST['interval']       ?? 300)))      . "\n";
-    $c .= 'ZAMG_INTERVAL='  . max(60, min(3600, intval($_POST['zamg_interval']  ?? 300)))      . "\n";
-    $c .= 'INCA_INTERVAL='  . max(60, min(3600, intval($_POST['inca_interval']  ?? 300)))      . "\n";
-    $c .= 'TAWES_INTERVAL=' . max(120,min(3600, intval($_POST['tawes_interval'] ?? 480)))      . "\n\n";
-
-    $c .= "[THRESHOLDS]\n";
-    $c .= 'BOEN_ALARM='  . number_format((float)str_replace(',','.',$_POST['boen_alarm']  ?? '60'), 1, '.', '') . "\n";
-    $c .= 'REGEN_ALARM=' . number_format((float)str_replace(',','.',$_POST['regen_alarm'] ?? '10.0'),1,'.','') . "\n\n";
-
-    $c .= "[NOTIFICATIONS]\n";
-    $c .= 'MIN_STUFE=' . max(1, min(4, intval($_POST['min_stufe'] ?? 1)))                     . "\n\n";
-
-    $c .= "[TAWES]\n";
-    $c .= "ENABLED={$tawes_en}\n";
-    $c .= 'MAX_DISTANCE_KM='           . max(20,  min(150, intval($_POST['tawes_max_km']             ?? 120))) . "\n";
-    $c .= 'MAX_STATIONS='              . max(5,   min(50,  intval($_POST['tawes_max_stations']        ?? 25)))  . "\n";
-    $c .= 'MIN_ALARM_PROZENT='         . max(10,  min(100, intval($_POST['tawes_min_alarm_prozent']   ?? 30))) . "\n";
-    $c .= 'MAX_UPSTREAM_HOEHE_M='      . max(0,   min(3000,intval($_POST['tawes_max_upstream_hoehe'] ?? 1200))). "\n";
-    $c .= 'REGEN_LOKAL_KM='            . max(5,   min(100, intval($_POST['tawes_regen_lokal_km']     ?? 25)))  . "\n";
-    $c .= 'UPSTREAM_WINKEL_GRAD='      . max(20,  min(90,  intval($_POST['tawes_upstream_winkel']    ?? 45)))  . "\n";
-    $c .= 'WIND_KASKADE_SCHWELLE_PCT=' . max(30,  min(100, intval($_POST['tawes_kaskade_pct']        ?? 70)))  . "\n";
-
-    if (file_put_contents($cfgfile, $c) !== false) {
-        $saved = true;
-        $cfg   = parse_ini_file($cfgfile, true) ?: [];
-        $use_lb = ($cfg['MQTT']['USE_LOXBERRY_MQTT'] ?? '1') == '1';
+    // CSRF-Schutz
+    if (($_POST['csrf'] ?? '') !== u4l_csrf()) {
+        $err = 'Ungültige Anfrage (CSRF-Fehler). Bitte Seite neu laden und erneut versuchen.';
     } else {
-        $err = $L['MAIN.SAVE_ERR'] ?? 'Speichern fehlgeschlagen';
+        $use_lb_new = isset($_POST['use_lb_mqtt']) ? '1' : '0';
+        $zamg_en    = isset($_POST['zamg_enabled'])  ? '1' : '0';
+        $inca_en    = isset($_POST['inca_enabled'])   ? '1' : '0';
+        $tawes_en   = isset($_POST['tawes_enabled'])  ? '1' : '0';
+
+        // Koordinaten normalisieren (Komma → Punkt, österreichische Eingabe)
+        $lat = (float)str_replace(',', '.', trim($_POST['lat'] ?? '0'));
+        $lon = (float)str_replace(',', '.', trim($_POST['lon'] ?? '0'));
+
+        // Koordinaten-Bereichsprüfung
+        if ($lat < -90 || $lat > 90 || $lon < -180 || $lon > 180 || ($lat == 0.0 && $lon == 0.0)) {
+            $err = 'Ungültige Koordinaten. Breitengrad: -90 bis 90, Längengrad: -180 bis 180. Bitte Standort über die Suche ermitteln.';
+        } else {
+            $c  = "[LOCATION]\n";
+            $c .= 'LAT='          . number_format($lat, 6, '.', '')                                   . "\n";
+            $c .= 'LON='          . number_format($lon, 6, '.', '')                                   . "\n";
+            $c .= 'NAME='         . strip_tags(trim($_POST['name']         ?? 'Mein Zuhause'))         . "\n\n";
+
+            $c .= "[MQTT]\n";
+            $c .= "USE_LOXBERRY_MQTT={$use_lb_new}\n";
+            $c .= 'BROKER='       . strip_tags(trim($_POST['broker']       ?? '127.0.0.1'))            . "\n";
+            $c .= 'PORT='         . intval($_POST['port']                  ?? 1883)                   . "\n";
+            $c .= 'USER='         . strip_tags(trim($_POST['mqtt_user']    ?? ''))                     . "\n";
+            $c .= 'PASS='         . strip_tags(trim($_POST['mqtt_pass']    ?? ''))                     . "\n";
+            $c .= 'TOPIC_PREFIX=' . strip_tags(trim($_POST['topic_prefix'] ?? 'unwetter'))             . "\n\n";
+
+            // ZAMG Warntypen: Checkboxen → kommagetrennte IDs
+            $zamg_alle_ids = [1=>'wind',2=>'regen',3=>'schnee',4=>'glatteis',5=>'gewitter',6=>'hitze',7=>'kaelte',8=>'hagel'];
+            $zamg_typen_ids = [];
+            foreach ($zamg_alle_ids as $id => $name) {
+                if (isset($_POST["zamg_typ_{$id}"])) $zamg_typen_ids[] = $id;
+            }
+            if (empty($zamg_typen_ids)) $zamg_typen_ids = [1,2,3,4,5,8]; // Mindest-Default
+
+            $c .= "[ZAMG]\n";
+            $c .= "ENABLED={$zamg_en}\n";
+            $c .= 'AKTIVE_TYPEN=' . implode(',', $zamg_typen_ids)                                     . "\n\n";
+
+            $c .= "[INCA]\n";
+            $c .= "ENABLED={$inca_en}\n";
+            $c .= 'HORIZON_MINUTES=' . max(15, min(60, intval($_POST['inca_horizon'] ?? 60)))          . "\n\n";
+
+            $c .= "[SCHEDULE]\n";
+            $c .= 'INTERVAL='       . max(60, min(3600, intval($_POST['interval']       ?? 300)))      . "\n";
+            $c .= 'ZAMG_INTERVAL='  . max(60, min(3600, intval($_POST['zamg_interval']  ?? 300)))      . "\n";
+            $c .= 'INCA_INTERVAL='  . max(60, min(3600, intval($_POST['inca_interval']  ?? 300)))      . "\n";
+            $c .= 'TAWES_INTERVAL=' . max(120,min(3600, intval($_POST['tawes_interval'] ?? 480)))      . "\n\n";
+
+            $c .= "[THRESHOLDS]\n";
+            $c .= 'BOEN_ALARM='  . number_format((float)str_replace(',','.',$_POST['boen_alarm']  ?? '60'), 1, '.', '') . "\n";
+            $c .= 'REGEN_ALARM=' . number_format((float)str_replace(',','.',$_POST['regen_alarm'] ?? '10.0'),1,'.','') . "\n\n";
+
+            $c .= "[NOTIFICATIONS]\n";
+            $c .= 'MIN_STUFE=' . max(1, min(4, intval($_POST['min_stufe'] ?? 1)))                     . "\n\n";
+
+            $c .= "[TAWES]\n";
+            $c .= "ENABLED={$tawes_en}\n";
+            $c .= 'MAX_DISTANCE_KM='           . max(20,  min(150, intval($_POST['tawes_max_km']             ?? 120))) . "\n";
+            $c .= 'MAX_STATIONS='              . max(5,   min(50,  intval($_POST['tawes_max_stations']        ?? 25)))  . "\n";
+            $c .= 'MIN_ALARM_PROZENT='         . max(10,  min(100, intval($_POST['tawes_min_alarm_prozent']   ?? 30))) . "\n";
+            $c .= 'MAX_UPSTREAM_HOEHE_M='      . max(0,   min(3000,intval($_POST['tawes_max_upstream_hoehe'] ?? 1200))). "\n";
+            $c .= 'REGEN_LOKAL_KM='            . max(5,   min(100, intval($_POST['tawes_regen_lokal_km']     ?? 25)))  . "\n";
+            $c .= 'UPSTREAM_WINKEL_GRAD='      . max(20,  min(90,  intval($_POST['tawes_upstream_winkel']    ?? 45)))  . "\n";
+            $c .= 'WIND_KASKADE_SCHWELLE_PCT=' . max(30,  min(100, intval($_POST['tawes_kaskade_pct']        ?? 70)))  . "\n";
+
+            if (file_put_contents($cfgfile, $c) !== false) {
+                $saved = true;
+                $cfg   = parse_ini_file($cfgfile, true) ?: [];
+                $use_lb = ($cfg['MQTT']['USE_LOXBERRY_MQTT'] ?? '1') == '1';
+            } else {
+                $err = $L['MAIN.SAVE_ERR'] ?? 'Speichern fehlgeschlagen';
+            }
+        }
     }
 }
 
@@ -124,6 +134,7 @@ render_header('app_settings');
 <?php if ($err):   flash_err($err); endif; ?>
 
 <form method="POST" class="sl-form">
+<input type="hidden" name="csrf" value="<?= h(u4l_csrf()) ?>">
 
 <!-- ================================================================
      STANDORT & GEOCODING
