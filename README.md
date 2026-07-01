@@ -60,10 +60,10 @@ Das Plugin fragt alle TAWES-Stationen im einstellbaren Umkreis (Standard: 120 km
 
 - **Upstream-Erkennung:** Welche Stationen liegen in der Windrichtung (konfigurierbarer Halbwinkel, Standard ±45°)? Das Wetter kommt von dort.
 - **Wind-Konsens:** Mindestens 30% der Upstream-Tal-Stationen (absolut mind. 2) müssen Böen ≥ BOEN_ALARM melden. Eine einzelne Station löst nie `alarm/wind` aus. Alpine Stationen (> konfigurierte Seehöhe) werden ausgeschlossen.
-- **Wind-Kaskade:** Erkennt zeitlich gestaffelte Böen upstream (Station weit weg zuerst, dann näher). Mindestens 2 Upstream-Stationen müssen den Böenanstieg zeigen. Gibt Stufe 1 als Vorwarnung – auch ohne Konsens-Bestätigung.
-- **Regen upstream:** Wenn Upstream-Stationen Regen melden (nur letzte 30 Min.), bestätigt das den INCA-Nowcast.
+- **Wind-Kaskade:** Erkennt zeitlich gestaffelte Böen upstream (Station weit weg zuerst, dann näher). Mindestens 2 Upstream-Tal-Stationen (keine alpinen) müssen den Böenanstieg zeigen. Gibt Stufe 1 als Vorwarnung – auch ohne Konsens-Bestätigung.
+- **Regen upstream:** Wenn Upstream-Stationen Regen melden (nur letzte 30 Min.), bestätigt das den INCA-Nowcast. Alpine Stationen werden hier bewusst einbezogen – Regen auf einem Berggipfel in Windrichtung ist ein valides Vorwarnsignal.
 - **Physik-ETA:** Entfernung der nächsten Upstream-Station mit Regen geteilt durch Windgeschwindigkeit = physikalische Ankunftszeit. Vollständig unabhängig vom INCA-Modell.
-- **Lokal-Regen:** Regen innerhalb des konfigurierten Lokal-Umkreises (Standard: 25 km), unabhängig von der Windrichtung.
+- **Lokal-Regen:** Regen innerhalb des konfigurierten Lokal-Umkreises (Standard: 25 km), unabhängig von der Windrichtung. Alpine Stationen ausgeschlossen – Bergregen gilt nicht als lokaler Regen im Tal.
 
 ---
 
@@ -344,7 +344,7 @@ Textmeldungen für Push-Benachrichtigungen – in Alltagssprache, auch ohne Mete
 | TAWES Max. Stationen | 25 | Anzahl Stationen pro API-Abruf |
 | TAWES Konsens-Schwelle | 30 % | Mindestanteil Upstream-Stationen für Wind-Alarm |
 | TAWES Upstream-Winkel | 45 ° | Halbwinkel des Upstream-Kegels (45° = 90° Gesamtkegel) |
-| TAWES Max. Seehöhe Upstream | 1200 m | Alpine Stationen über dieser Seehöhe ausgeschlossen |
+| TAWES Max. Seehöhe Upstream | 1200 m | Stationen über dieser Seehöhe aus Wind-Konsens, Wind-Kaskade und Lokal-Regen ausgeschlossen. In der Stationsliste erscheinen sie mit ⛰-Symbol ausgegraut. |
 | TAWES Lokal-Regen Umkreis | 25 km | Umkreis für Lokal-Regen-Erkennung |
 | **TAWES Wind-Kaskade Schwelle** | **70 %** | Ab welchem % von BOEN_ALARM die Kaskaden-Vorwarnung auslöst (30–100 %). Bei 60 km/h Böen-Schwelle = 42 km/h. |
 | Loop-Takt | 300 s | Interne Prüffrequenz (wie oft der Daemon die Intervalle prüft) |

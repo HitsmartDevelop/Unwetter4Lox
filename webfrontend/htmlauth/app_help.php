@@ -67,7 +67,7 @@ render_header('app_help');
     <li><b>Lokal-Regen:</b> Regen im Nahbereich (Standard 25 km), windrichtungsunabhängig</li>
     <li><b>Wind-Kaskade:</b> Zeitlich gestaffelte Böen von fern nach nah → Sturmfront-ETA</li>
     <li><b>Wind-Konsens:</b> ≥30% der Upstream-Tal-Stationen müssen Böen ≥ Schwelle melden</li>
-    <li><b>Alpine Stationen:</b> Stationen über konfigurierter Seehöhe aus Konsens ausgeschlossen</li>
+    <li><b>Alpine Stationen (⛰):</b> Stationen über der konfigurierten Seehöhe (Einstellungen → Max. Seehöhe Upstream) sind aus Wind-Konsens, Wind-Kaskade und Lokal-Regen ausgeschlossen. In der Stationsliste erscheinen sie ausgegraut mit ⛰-Symbol. Ihre Regen-Upstream-Messwerte fließen weiterhin ein – Regen auf dem Feuerkogel in Windrichtung ist ein valides Vorwarnsignal.</li>
 </ul>
 <p class="sl-hint"><b>TAWES RR-Einheit:</b> Die API liefert mm/10min. Im Plugin werden ×6 → mm/h umgerechnet. Schwellwerte immer in mm/h.</p>
 </div>
