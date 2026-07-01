@@ -501,29 +501,33 @@ if ($_clog):
             <tbody>
 <?php
 foreach ($tawes['alle_stationen'] as $st):
-    $up     = (bool)($st['ist_upstream'] ?? false);
-    $rr_raw = $st['RR'] ?? null;
-    $rr_v   = $rr_raw !== null ? round($rr_raw * 6, 1) : null;
-    $ffx_v  = $st['FFX_kmh'] ?? null;
-    $rr_c   = $rr_v !== null && $rr_v >= $regen_sw ? 'color:var(--red)'
-            : ($rr_v !== null && $rr_v > 0.5 ? 'color:var(--blue)' : '');
-    $ffx_c  = $ffx_v !== null && $ffx_v >= $boen_sw ? 'color:var(--red)' : '';
+    $up       = (bool)($st['ist_upstream'] ?? false);
+    $is_alpin = (bool)($st['ist_alpin']    ?? false);
+    $rr_raw   = $st['RR'] ?? null;
+    $rr_v     = $rr_raw !== null ? round($rr_raw * 6, 1) : null;
+    $ffx_v    = $st['FFX_kmh'] ?? null;
+    $rr_c     = $rr_v !== null && $rr_v >= $regen_sw ? 'color:var(--red)'
+              : ($rr_v !== null && $rr_v > 0.5 ? 'color:var(--blue)' : '');
+    $ffx_c    = $ffx_v !== null && $ffx_v >= $boen_sw && !$is_alpin ? 'color:var(--red)' : '';
+    $row_style = $is_alpin ? ' style="opacity:0.45"' : '';
+    $up_marker = $up ? ($is_alpin ? '⬆⛰' : '⬆') : ($is_alpin ? '⛰' : '');
 ?>
-                <tr class="<?= $up ? 'upstream' : '' ?>">
+                <tr class="<?= $up && !$is_alpin ? 'upstream' : '' ?>"<?= $row_style ?>>
                     <td><?= h($st['name'] ?? '') ?></td>
                     <td style="text-align:center"><?= number_format($st['dist_km'] ?? 0, 0) ?></td>
                     <td style="text-align:center"><?= h($st['bearing_name'] ?? '–') ?></td>
                     <td style="text-align:center"><?= $st['FF_kmh'] !== null ? number_format($st['FF_kmh'], 0) : '–' ?></td>
                     <td style="text-align:center;<?= $ffx_c ?>"><?= $ffx_v !== null ? number_format($ffx_v, 0) : '–' ?></td>
                     <td style="text-align:center;<?= $rr_c ?>"><?= $rr_v !== null ? number_format($rr_v, 1) : '–' ?></td>
-                    <td style="text-align:center"><?= $up ? '⬆' : '' ?></td>
+                    <td style="text-align:center" title="<?= $is_alpin ? 'Alpine Station – aus Wind-Alarm ausgeschlossen' : ($up ? 'Upstream – Wind kommt von hier' : '') ?>"><?= $up_marker ?></td>
                 </tr>
 <?php endforeach; ?>
             </tbody>
         </table>
         </div>
         <p class="sl-hint" style="margin-top:0.4rem">
-            <b>⬆ Upstream</b> = Wind kommt gerade von dieser Station zu dir.
+            <b>⬆ Upstream</b> = Wind kommt gerade von dieser Station zu dir. &nbsp;
+            <b>⛰</b> = Alpine Station (über Max. Seehöhe) – aus Wind-Alarm ausgeschlossen, Messwerte nur zur Info. &nbsp;
             <span style="color:var(--blue)">■</span> Regen &nbsp;
             <span style="color:var(--red)">■</span> ≥ Alarm-Schwelle
         </p>

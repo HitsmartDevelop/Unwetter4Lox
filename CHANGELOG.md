@@ -5,6 +5,16 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.55] – 2026-07-01
+
+### Behoben
+- **Lokal-Regen: Alpine Stationen nicht gefiltert**: `regen_lokal` konnte durch Stationen ausgelöst werden die über der konfigurierten Seehöhe liegen (z.B. Feuerkogel 1618 m). Regen auf einem Berggipfel ist nicht „lokaler Regen" im Tal. Fix: Alpine Stationen (> `MAX_UPSTREAM_HOEHE_M`) aus der Lokal-Regen-Berechnung ausgeschlossen.
+- **ETA-Extrapolation: Guard inkonsistent**: `_linreg_slope()` braucht mind. 2 Punkte, aber die ETA-Extrapolation prüfte auf `>= 3` → ETA-Trend mit exakt 2 Punkten wurde nie berechnet. Fix: Guard auf `>= 2` angepasst.
+- **`notification/alle` konnte leer sein bei aktivem Alarm**: Wenn `alarm/zusammenfassung` leer war (Randfall), wurde `notification/alle` als leerer String publiziert obwohl `alarm/gesamt >= 1`. Fix: Fallback-Text + Warning-Log.
+- **Stationsliste UI: Alpine Stationen nicht als solche erkennbar**: Stationen über der Seehöhengrenze (z.B. KOLOMANSBERG 879 m, FEUERKOGEL 1618 m) erschienen in der Stationsliste gleichwertig mit Tal-Stationen – sogar mit ⬆ (Upstream) Markierung – obwohl sie aus Wind-Alarm-Berechnungen ausgeschlossen sind. Fix: Alpine Stationen werden mit ⛰-Symbol und 45% Transparenz dargestellt; erhalten keinen roten Böen-Alarm-Highlight; Legende erklärt die Bedeutung.
+
+---
+
 ## [0.9.54] – 2026-07-01
 
 ### Neu

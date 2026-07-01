@@ -273,7 +273,7 @@ def _analyse_trend():
     # ETA-Korrektur: lineare Extrapolation der INCA minuten_bis_regen-Serie
     eta_serie = [e['inca_eta'] for e in h if e['inca_eta'] >= 0]
     eta_korrigiert = -1
-    if len(eta_serie) >= 3:
+    if len(eta_serie) >= 2:  # _linreg_slope() braucht nur >= 2 Punkte
         eta_sl = _linreg_slope(eta_serie)
         if eta_sl < -0.5:  # ETA nimmt ab → Regen nähert sich
             eta_korrigiert = max(0, int(eta_serie[-1] + eta_sl))
@@ -697,7 +697,8 @@ def correlate_tawes(initial_history=False):
         sid = st['id']; vals = list(TAWES_BUFFER.get(sid, [{}]))[-1]; up = False
         if wr_count > 0:
             diff = abs(dom_wr - st['bearing']); up = min(diff, 360 - diff) < TAWES_UPSTREAM_WINKEL
-        entry = dict(st, ist_upstream=up, RR=_dv(sid,'RR'), FF_kmh=_dv(sid,'FF',3.6), FFX_kmh=_dv(sid,'FFX',3.6),
+        ist_alpin = TAWES_MAX_UPSTREAM_HOEHE > 0 and st.get('alt', 0) > TAWES_MAX_UPSTREAM_HOEHE
+        entry = dict(st, ist_upstream=up, ist_alpin=ist_alpin, RR=_dv(sid,'RR'), FF_kmh=_dv(sid,'FF',3.6), FFX_kmh=_dv(sid,'FFX',3.6),
                      DD=vals.get('DD'), P=vals.get('P'), RF=vals.get('RF'), bearing_name=_bearing_to_name(st['bearing']))
         if up: upstream.append(entry)
         all_st.append(entry)
@@ -776,9 +777,10 @@ def correlate_tawes(initial_history=False):
         for sid in r_start:
             m = max((b.get('RR') or 0 for b in list(TAWES_BUFFER[sid])[-3:]), default=0)
             if m*6 > r_up_mm: r_up_mm = round(m*6, 1)
-    # Lokal-Regen
+    # Lokal-Regen – alpine Stationen ausschließen (Regen auf 1600m ≠ lokaler Regen im Tal)
     r_lok = 0; r_lok_mm = 0.0; r_lok_st = ''
-    lok_r = [s for s in all_st if s['dist_km'] <= 40 and (s.get('RR') or 0) > 0.1]
+    lok_r = [s for s in all_st if s['dist_km'] <= 40 and (s.get('RR') or 0) > 0.1
+             and not (TAWES_MAX_UPSTREAM_HOEHE > 0 and s.get('alt', 0) > TAWES_MAX_UPSTREAM_HOEHE)]
     if lok_r:
         r_lok = 1; lok_a = [s for s in lok_r if s['dist_km'] <= TAWES_REGEN_LOKAL_KM]
         if lok_a:
@@ -1524,6 +1526,10 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
             zamg_txt = zamg.get('notification_geosphere', '')
             if zamg_txt and zamg_txt not in notif_alle:
                 notif_alle = (notif_alle + ' | ' + zamg_txt) if notif_alle else zamg_txt
+    # Fallback: Alarm vorhanden aber zusammenfassung leer (sollte nicht passieren, aber sicher ist sicher)
+    if a_ges >= 1 and not notif_alle:
+        notif_alle = f'⚠️ Unwetter-Alarm (Stufe {a_ges}/3) – Details in alarm/zusammenfassung'
+        log.warning(f'notification/alle: Fallback-Text (zusammenfassung war leer bei alarm={a_ges})')
     elif entw:
         notif_alle = L['entwarnung']
     else:
@@ -1562,6 +1568,7 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
     tawes_st['alle_stationen'] = [
         {'name': s.get('name',''), 'dist_km': s.get('dist_km', 0),
          'bearing_name': s.get('bearing_name', '–'), 'ist_upstream': s.get('ist_upstream', False),
+         'ist_alpin': s.get('ist_alpin', False),
          'FF_kmh': s.get('FF_kmh'), 'FFX_kmh': s.get('FFX_kmh'), 'RR': s.get('RR')}
         for s in (tawes or {}).get('alle_stationen', [])
     ]
@@ -1630,7 +1637,7 @@ def run():
             time.sleep(2)
     except Exception: pass
 
-    log.info(f'Unwetter4Lox v0.9.54 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
+    log.info(f'Unwetter4Lox v0.9.55 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
     log.info(f'Standort: LAT={LAT:.6f} LON={LON:.6f}')
     _typ_namen = {1:'wind',2:'regen',3:'schnee',4:'glatteis',5:'gewitter',6:'hitze',7:'kaelte',8:'hagel'}
     _aktiv_str = ', '.join(_typ_namen[t] for t in sorted(ZAMG_AKTIVE_TYPEN) if t in _typ_namen)
