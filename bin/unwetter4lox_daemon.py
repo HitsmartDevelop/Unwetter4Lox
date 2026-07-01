@@ -714,13 +714,16 @@ def correlate_tawes(initial_history=False):
         log.warning(f'TAWES: Nur {up_tal_cnt} Upstream-Stationen ohne Alpenausreißer – Radius oder Upstream-Winkel erhöhen empfohlen!')
 
     # Wind-Kaskade: zunehmende Böen an Upstream-Stationen → Sturmfront nähert sich
-    # Trigger: mind. 1 Station >= 40% Schwelle UND Böen um >= 15% gestiegen (letzten 20 Min)
+    # Trigger: mind. 2 Tal-Stationen (keine Alpinstationen!) >= Kaskaden-Schwelle UND Böen um >= 15% gestiegen (letzten 20 Min)
     # → alarm/wind=1 als Vorwarnung auch ohne Konsens (sturm_upstream=0)
     wk = 0; wk_eta = -1; wk_speed = 0.0
     _kask_frac = TAWES_KASKADE_PCT / 100.0
     if not sturm_up and w_up_kmh >= BOEN_ALARM * _kask_frac:
         kask_st = []
         for st in upstream:
+            # Alpine Stationen auch aus Kaskade ausschließen (identisch zum Konsens-Filter)
+            if TAWES_MAX_UPSTREAM_HOEHE > 0 and st.get('alt', 0) > TAWES_MAX_UPSTREAM_HOEHE:
+                continue
             sid = st['id']
             buf = list(TAWES_BUFFER.get(sid, []))
             if len(buf) < 4: continue
@@ -1210,8 +1213,8 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None):
         """Lesbare Quellenangabe für Wind-Warnung."""
         sf = _STUFE_FARBE.get(zd.get('stufe') or 0, '')
         if zd.get('stufe'):            return f'Amtliche Warnung {sf} (GeoSphere Austria)'
-        # TAWES_KASKADE vor TAWES prüfen – Kaskade ist Einzel-Station-Vorwarnung, KEIN Konsens!
-        if 'TAWES_KASKADE' in wq_str:  return 'Vorwarnung – Böenanstieg an Upstream-Station erkannt'
+        # TAWES_KASKADE vor TAWES prüfen – Kaskade ist Vorwarnung (mind. 2 Tal-Stationen), KEIN Konsens!
+        if 'TAWES_KASKADE' in wq_str:  return 'Vorwarnung – Böenanstieg an mind. 2 Upstream-Stationen erkannt'
         if 'TAWES' in wq_str:          return 'Wetterstationen in der Umgebung bestätigt'
         if 'INCA'  in wq_str:          return 'Wetterradar-Prognose'
         return 'Wetterradar-Prognose'
@@ -1615,7 +1618,7 @@ def run():
             time.sleep(2)
     except Exception: pass
 
-    log.info(f'Unwetter4Lox v0.9.52 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
+    log.info(f'Unwetter4Lox v0.9.53 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
     log.info(f'Standort: LAT={LAT:.6f} LON={LON:.6f}')
     _typ_namen = {1:'wind',2:'regen',3:'schnee',4:'glatteis',5:'gewitter',6:'hitze',7:'kaelte',8:'hagel'}
     _aktiv_str = ', '.join(_typ_namen[t] for t in sorted(ZAMG_AKTIVE_TYPEN) if t in _typ_namen)

@@ -254,7 +254,7 @@ render_header('app_settings');
             <input type="range" name="tawes_max_upstream_hoehe" min="0" max="3000" step="100"
                    value="<?= cv('TAWES','MAX_UPSTREAM_HOEHE_M','1200') ?>"
                    oninput="document.getElementById('tmueh').textContent=this.value">
-            <p class="sl-hint">Stationen über dieser Seehöhe aus Wind-Konsens ausgeschlossen (z.B. Feuerkogel 1618 m). 0 = alle.</p>
+            <p class="sl-hint">Stationen über dieser Seehöhe aus Wind-Konsens <b>und Wind-Kaskade</b> ausgeschlossen (z.B. Feuerkogel 1618 m, Kolomansberg 879 m). 0 = alle.</p>
         </div>
         <div class="sl-slider-row">
             <label>Lokal-Regen Umkreis <span class="sl-slider-val" id="trlkm"><?= cv('TAWES','REGEN_LOKAL_KM','25') ?></span> km</label>

@@ -5,6 +5,15 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.53] – 2026-07-01
+
+### Behoben
+- **Alpine Stationen in Wind-Kaskade nicht gefiltert**: Die Höhengrenze (Max. Seehöhe Upstream) wurde beim Konsens-Check korrekt angewendet, aber nicht beim Wind-Kaskade-Check. Stationen über der konfigurierten Seehöhe (z.B. Kolomansberg 879 m bei 600 m Limit) konnten die Kaskaden-Vorwarnung fälschlicherweise auslösen. Fix: gleicher `TAWES_MAX_UPSTREAM_HOEHE`-Filter wie beim Konsens.
+- **Notification-Text Kaskade** (Singular→Plural): Text in `_w_quelle()` für `TAWES_KASKADE` jetzt „Vorwarnung – Böenanstieg an mind. 2 Upstream-Stationen erkannt" (war: „an Upstream-Station").
+- **Settings-Hinweis** aktualisiert: Seehöhen-Slider erklärt jetzt explizit, dass die Grenze auch für Wind-Kaskade gilt (nicht nur Wind-Konsens).
+
+---
+
 ## [0.9.52] – 2026-07-01
 
 ### Behoben
