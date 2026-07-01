@@ -251,7 +251,7 @@ def _analyse_trend():
         if fx_slope_aktuell > 0 and fx_slope > 0 and fx_slope_aktuell > fx_slope * 2.0:
             beschleunigt = True
 
-    regen_trend = ('stark_zunehmend' if beschleunigt and rr_slope > 0.1
+    regen_trend = ('stark_zunehmend' if beschleunigt and rr_slope > 0.3
                    else ('zunehmend' if rr_slope > 0.3
                    else ('abnehmend' if rr_slope < -0.3 else 'stabil')))
     wind_trend  = ('stark_zunehmend' if beschleunigt and fx_slope > 0.5
@@ -738,13 +738,17 @@ def correlate_tawes(initial_history=False):
             r_max = max(recent); e_max = max(earlier) if earlier else 0
             # Zunehmend: Aktuell >= konfigurierte Kaskaden-Schwelle UND um mind. 15% gestiegen
             if r_max >= BOEN_ALARM * _kask_frac and e_max > 0 and r_max >= e_max * 1.15:
-                kask_st.append({'dist_km': st['dist_km'], 'ffx': r_max, 'name': st['name']})
+                # FF (mittl. Windgeschwindigkeit) als Frontgeschwindigkeit – besser als Böe (FFX)
+                recent_ff = max(((b.get('FF') or 0) * 3.6 for b in buf[-2:]), default=0)
+                kask_st.append({'dist_km': st['dist_km'], 'ffx': r_max, 'ff': recent_ff, 'name': st['name']})
         if len(kask_st) >= 2:  # mind. 2 Stationen – 1 Station = lokales Phänomen oder Messartefakt
             wk = 1
             wk_speed = round(max(s['ffx'] for s in kask_st), 1)
             nearest_kask = min(kask_st, key=lambda x: x['dist_km'])
-            if w_up_kmh >= 5:
-                wk_eta = max(0, round(nearest_kask['dist_km'] / (w_up_kmh / 60)))
+            # Frontgeschwindigkeit = mittl. Wind (FF), Fallback: 65% der Böe (empirisch)
+            front_kmh = nearest_kask.get('ff') or (nearest_kask['ffx'] * 0.65)
+            if front_kmh >= 5:
+                wk_eta = max(0, round(nearest_kask['dist_km'] / (front_kmh / 60)))
             log.debug(f'[TAWES wind_kaskade] {len(kask_st)} Stationen zunehmend | stärkste: {wk_speed}km/h | ETA: {wk_eta}min')
         elif kask_st:
             log.debug(f'[TAWES wind_kaskade] Nur {len(kask_st)} Station zunehmend – zu wenig für Vorwarnung (mind. 2 nötig)')
@@ -886,7 +890,11 @@ def fetch_zamg():
         # Fallback auf ISO-Felder
         if not s_ep: s_ep = _parse_iso(p.get('startzeit', p.get('validFrom', p.get('start', ''))))
         if not e_ep: e_ep = _parse_iso(p.get('endzeit',   p.get('validTo',   p.get('end',   ''))))
-        if e_ep == 0: e_ep = max(s_ep, now_ts) + 86400
+        if e_ep == 0:
+            if s_ep == 0:
+                log.warning(f'[ZAMG] Warnung ohne Start/Endzeit empfangen – wird übersprungen')
+                continue
+            e_ep = s_ep + 86400
         is_act   = s_ep <= now_ts <= e_ep
         is_soon  = not is_act and 0 < (s_ep - now_ts) <= 1800
         is_today = not is_act and not is_soon and 0 < (s_ep - now_ts) <= TAGES_HORIZONT
@@ -985,7 +993,7 @@ def fetch_inca():
             continue
         values = features[0].get('properties', {}).get('parameters', {}).get(param, {}).get('data', [])
         if param == 'ff':
-            res['ff_jetzt'] = round(float(values[0]) * 3.6, 1) if values else 0.0
+            res['ff_jetzt'] = round(float(values[0]) * 3.6, 1) if values and values[0] is not None else 0.0
         elif param == 'fx':
             serie = [round(float(v) * 3.6, 1) for v in values[:n_steps] if v is not None]
             res['fx_jetzt'] = serie[0] if serie else 0.0
@@ -998,7 +1006,7 @@ def fetch_inca():
             res['fx_max_30min'] = round(m30, 1); res['fx_max_60min'] = round(m60, 1)
             res['bald_sturm_30'] = int(m30 >= BOEN_ALARM); res['bald_sturm_60'] = int(m60 >= BOEN_ALARM)
         elif param == 'rr':
-            serie = [round(float(v), 2) if v is not None else 0.0 for v in values[:n_steps]]
+            serie = [round(float(v), 2) if v is not None and not (isinstance(v, float) and math.isnan(v)) else 0.0 for v in values[:n_steps]]
             res['rr_jetzt'] = serie[0] if serie else 0.0
             res['regen_alarm'] = int(res['rr_jetzt'] >= REGEN_ALARM)
             # Spitzenwerte der nächsten 30/60 min – gleiche Logik wie fx_max_30/60min
@@ -1485,12 +1493,13 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
 
     # TAWES
     if tawes and tawes.get('_api_ok', True):
+        _tawes_str_keys = {'dominante_windrichtung_name', 'regen_lokal_station'}
         for k in ('dominante_windrichtung','dominante_windrichtung_name','upstream_aktiv','upstream_zu_wenig',
                   'wind_upstream_kmh','sturm_upstream','regen_upstream','regen_upstream_mm',
                   'regen_lokal','regen_lokal_mm','regen_lokal_station','alpine_upstream','letztes_update',
                   'wind_kaskade','wind_kaskade_eta_min','wind_kaskade_speed_kmh',
                   'regen_eta_min','regen_konfidenz','front_speed_kmh','druck_trend','gewitter_signal'):
-            publish(f'tawes/{k}', tawes.get(k, 0))
+            publish(f'tawes/{k}', tawes.get(k, '' if k in _tawes_str_keys else 0))
         ns = f'{tawes.get("naechste_station_name","–")} ({tawes.get("naechste_station_km",0)}km) {tawes.get("naechste_station_richtung","–")}'
         publish('tawes/naechste_station', ns)
         publish('tawes/stationen_anzahl',  len(tawes.get('alle_stationen', [])))
@@ -1522,9 +1531,9 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
 
     if a_ges >= 1:
         # notification/alle: zusammenfassung enthält Quelle + Zeit + Messwerte.
-        # ZAMG-Offizialtext nur noch anhängen wenn GeoSphere-Info noch nicht drin ist.
+        # ZAMG-Offizialtext anhängen wenn nicht bereits enthalten.
         notif_alle = (alarm or {}).get('zusammenfassung', '')
-        if zamg and zamg.get('irgendwas_aktiv') and '[GeoSphere' not in notif_alle:
+        if zamg and zamg.get('irgendwas_aktiv'):
             zamg_txt = zamg.get('notification_geosphere', '')
             if zamg_txt and zamg_txt not in notif_alle:
                 notif_alle = (notif_alle + ' | ' + zamg_txt) if notif_alle else zamg_txt
@@ -1649,7 +1658,7 @@ def run():
             time.sleep(2)
     except Exception: pass
 
-    log.info(f'Unwetter4Lox v0.9.56 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
+    log.info(f'Unwetter4Lox v0.9.57 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
     log.info(f'Standort: LAT={LAT:.6f} LON={LON:.6f}')
     _typ_namen = {1:'wind',2:'regen',3:'schnee',4:'glatteis',5:'gewitter',6:'hitze',7:'kaelte',8:'hagel'}
     _aktiv_str = ', '.join(_typ_namen[t] for t in sorted(ZAMG_AKTIVE_TYPEN) if t in _typ_namen)

@@ -5,6 +5,19 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.57] – 2026-07-01
+
+### Behoben
+- **INCA `ff`-Wert: `None`-Check fehlte**: `float(None)` hätte `TypeError` ausgelöst wenn die API einen fehlenden `ff`-Zeitschritt zurückgibt. Fix: `values[0] is not None`-Guard analog zu `fx`, `rr`, `pt`.
+- **INCA `rr`-Serie: NaN-Werte nicht gefiltert**: `float(v)` konnte `NaN` liefern bei beschädigten API-Daten. `NaN is not None` → NaN blieb in der Serie und wurde publiziert. Fix: `math.isnan`-Check ergänzt.
+- **Wind-Kaskade ETA: Böengeschwindigkeit statt Frontgeschwindigkeit**: ETA wurde mit FFX (Spitzenböe) berechnet, was systematisch ~30–50% zu kurze Zeiten ergibt. Fix: Frontgeschwindigkeit = FF (mittl. Wind) der nächsten Kaskaden-Station; Fallback 65% der Böe wenn FF nicht verfügbar.
+- **`stark_zunehmend` Regen-Trend: Threshold zu niedrig**: `beschleunigt AND rr_slope > 0.1` konnte `stark_zunehmend` auslösen obwohl `zunehmend` erst bei `slope > 0.3` startet – alarmistisch bei Kleinstbeschleunigung. Fix: Threshold auf `> 0.3` vereinheitlicht.
+- **TAWES String-Topics: Default `0` statt `""`**: `dominante_windrichtung_name` und `regen_lokal_station` erhielten Default-Wert `0` (int) wenn Key fehlte → Loxone sah `"0"` als Stationsname. Fix: String-Keys explizit mit `''` defaulten.
+- **ZAMG Warnungen ohne Zeitstempel**: Wenn Start- und Endzeit fehlen wurde die Warnung 24h als aktiv markiert (Zombie-Alarm). Fix: Warnung mit Warning-Log überspringen wenn beide Zeitstempel fehlen.
+- **`[GeoSphere`-Check in `publish_all` wirkungslos**: Prüfte auf `'[GeoSphere'` das nie im `zusammenfassung`-Text vorkommt. Schutz gegen Duplikate lag ohnehin beim zweiten Check (`zamg_txt not in notif_alle`). Fix: Ersten sinnlosen Check entfernt.
+
+---
+
 ## [0.9.56] – 2026-07-01
 
 ### Geändert
