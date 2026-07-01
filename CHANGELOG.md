@@ -5,6 +5,13 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.58] – 2026-07-01
+
+### Behoben
+- **KRITISCH: Alpine Stationen wurden NIE erkannt** – Die GeoSphere TAWES Metadata-API liefert die Stationshöhe als `altitude`, der Code las aber `alt` und dann `elevation` (beide Felder existieren nicht). Dadurch hatten **alle** Stationen intern `alt = 0.0`, und der Seehöhen-Filter (`TAWES_MAX_UPSTREAM_HOEHE`) hatte null Wirkung: Kolomansberg (1113 m), Feuerkogel (1618 m) und alle anderen Bergstationen wurden nie als alpin markiert – nicht in der UI, nicht in Wind-Konsens, nicht in Wind-Kaskade, nicht in Lokal-Regen. Fix: `p.get('altitude', p.get('alt', p.get('elevation')))` – `altitude` als primäres Feld.
+
+---
+
 ## [0.9.57] – 2026-07-01
 
 ### Behoben

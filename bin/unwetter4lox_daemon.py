@@ -620,7 +620,7 @@ def load_tawes_stations():
             def _f(v, d=0.0):
                 try: return float(v) if v is not None else d
                 except: return d
-            lat, lon, alt = _f(p.get('lat', p.get('latitude'))), _f(p.get('lon', p.get('longitude'))), _f(p.get('alt', p.get('elevation')))
+            lat, lon, alt = _f(p.get('lat', p.get('latitude'))), _f(p.get('lon', p.get('longitude'))), _f(p.get('altitude', p.get('alt', p.get('elevation'))))
             if sid and lat and lon: stations.append({'id': sid, 'name': p.get('name', sid), 'lat': lat, 'lon': lon, 'alt': alt})
         except: continue
     if stations:
@@ -1658,7 +1658,7 @@ def run():
             time.sleep(2)
     except Exception: pass
 
-    log.info(f'Unwetter4Lox v0.9.57 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
+    log.info(f'Unwetter4Lox v0.9.58 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
     log.info(f'Standort: LAT={LAT:.6f} LON={LON:.6f}')
     _typ_namen = {1:'wind',2:'regen',3:'schnee',4:'glatteis',5:'gewitter',6:'hitze',7:'kaelte',8:'hagel'}
     _aktiv_str = ', '.join(_typ_namen[t] for t in sorted(ZAMG_AKTIVE_TYPEN) if t in _typ_namen)
