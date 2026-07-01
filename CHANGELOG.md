@@ -5,6 +5,14 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.51] – 2026-07-01
+
+### Behoben
+- **Falsche Quellenangabe bei Wind-Kaskade**: `_w_quelle()` prüfte `'TAWES' in wq_str` → trifft auch auf `'TAWES_KASKADE'` zu → Notification/alle zeigte "Wetterstationen in der Umgebung **bestätigt**" obwohl die Wind-Kaskade eine Einzel-Station-Vorwarnung ohne Konsens ist. Fix: `TAWES_KASKADE` vor `TAWES` prüfen → Text jetzt "Vorwarnung – Böenanstieg an Upstream-Station erkannt".
+- **ETA fehlte in notification/alle bei Kaskade**: Die wichtigste Information ("Ankunft in ~46 Min") erschien nur in `notification/tawes`, nicht im Echtzeit-Alarm. Fix: Bei `TAWES_KASKADE` wird `wind_kaskade_eta_min` aus dem TAWES-State in die `zusammenfassung` eingebaut.
+
+---
+
 ## [0.9.50] – 2026-07-01
 
 ### Behoben

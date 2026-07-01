@@ -1207,9 +1207,11 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None):
     def _w_quelle(zd, wq_str):
         """Lesbare Quellenangabe für Wind-Warnung."""
         sf = _STUFE_FARBE.get(zd.get('stufe') or 0, '')
-        if zd.get('stufe'):    return f'Amtliche Warnung {sf} (GeoSphere Austria)'
-        if 'TAWES' in wq_str:  return 'Wetterstationen in der Umgebung bestätigt'
-        if 'INCA'  in wq_str:  return 'Wetterradar-Prognose'
+        if zd.get('stufe'):            return f'Amtliche Warnung {sf} (GeoSphere Austria)'
+        # TAWES_KASKADE vor TAWES prüfen – Kaskade ist Einzel-Station-Vorwarnung, KEIN Konsens!
+        if 'TAWES_KASKADE' in wq_str:  return 'Vorwarnung – Böenanstieg an Upstream-Station erkannt'
+        if 'TAWES' in wq_str:          return 'Wetterstationen in der Umgebung bestätigt'
+        if 'INCA'  in wq_str:          return 'Wetterradar-Prognose'
         return 'Wetterradar-Prognose'
 
     def _r_quelle(zd, rq_str):
@@ -1237,6 +1239,10 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None):
             w_part += f' – Böen bis {_nkm(peak)} km/h'
             if wr_name: w_part += f' aus {wr_name}'
         w_part += f' | {_w_quelle(zw_d, wq)}'
+        # Kaskade: ETA in Zusammenfassung einbauen (fehlt sonst komplett in notification/alle)
+        if 'TAWES_KASKADE' in wq:
+            _keta = t.get('wind_kaskade_eta_min', -1)
+            if _keta > 0: w_part += f' – Ankunft in ~{_neta(_keta)} Min'
         if zw_d.get('aktiv') and zw_d.get('end_epoch', 0) > 0:
             w_part += f' | Warnung gültig bis {fmt_dt(zw_d["end_epoch"])}'
         elif zw_d.get('bald') and zw_d.get('start_epoch', 0) > 0:
@@ -1607,7 +1613,7 @@ def run():
             time.sleep(2)
     except Exception: pass
 
-    log.info(f'Unwetter4Lox v0.9.50 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
+    log.info(f'Unwetter4Lox v0.9.51 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
     log.info(f'Standort: LAT={LAT:.6f} LON={LON:.6f}')
     _typ_namen = {1:'wind',2:'regen',3:'schnee',4:'glatteis',5:'gewitter',6:'hitze',7:'kaelte',8:'hagel'}
     _aktiv_str = ', '.join(_typ_namen[t] for t in sorted(ZAMG_AKTIVE_TYPEN) if t in _typ_namen)
