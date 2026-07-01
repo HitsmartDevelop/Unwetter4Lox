@@ -732,13 +732,15 @@ def correlate_tawes(initial_history=False):
             # Zunehmend: Aktuell >= konfigurierte Kaskaden-Schwelle UND um mind. 15% gestiegen
             if r_max >= BOEN_ALARM * _kask_frac and e_max > 0 and r_max >= e_max * 1.15:
                 kask_st.append({'dist_km': st['dist_km'], 'ffx': r_max, 'name': st['name']})
-        if kask_st:
+        if len(kask_st) >= 2:  # mind. 2 Stationen – 1 Station = lokales Phänomen oder Messartefakt
             wk = 1
             wk_speed = round(max(s['ffx'] for s in kask_st), 1)
             nearest_kask = min(kask_st, key=lambda x: x['dist_km'])
             if w_up_kmh >= 5:
                 wk_eta = max(0, round(nearest_kask['dist_km'] / (w_up_kmh / 60)))
             log.debug(f'[TAWES wind_kaskade] {len(kask_st)} Stationen zunehmend | stärkste: {wk_speed}km/h | ETA: {wk_eta}min')
+        elif kask_st:
+            log.debug(f'[TAWES wind_kaskade] Nur {len(kask_st)} Station zunehmend – zu wenig für Vorwarnung (mind. 2 nötig)')
 
     # Drucktrend: Luftdruck-Änderung über die letzten ~20 Minuten (2 Zyklen)
     # Fallende Drucktendenz < -0.5 hPa/20min kann auf herannahende Unwetter hinweisen
@@ -1613,7 +1615,7 @@ def run():
             time.sleep(2)
     except Exception: pass
 
-    log.info(f'Unwetter4Lox v0.9.51 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
+    log.info(f'Unwetter4Lox v0.9.52 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
     log.info(f'Standort: LAT={LAT:.6f} LON={LON:.6f}')
     _typ_namen = {1:'wind',2:'regen',3:'schnee',4:'glatteis',5:'gewitter',6:'hitze',7:'kaelte',8:'hagel'}
     _aktiv_str = ', '.join(_typ_namen[t] for t in sorted(ZAMG_AKTIVE_TYPEN) if t in _typ_namen)

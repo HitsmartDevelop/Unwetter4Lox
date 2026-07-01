@@ -5,6 +5,13 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.52] – 2026-07-01
+
+### Behoben
+- **Wind-Kaskade löste bei Einzelstation aus**: Eine einzige Upstream-Station mit Böenanstieg reichte für `wind_kaskade=1` und damit Alarm-Level 1 aus – eine einzelne Station kann ein lokales Phänomen oder Messartefakt sein. Fix: Kaskade-Trigger erfordert jetzt mindestens 2 Upstream-Stationen mit zunehmenden Böen (≥15% Anstieg, ≥ Kaskade-Schwelle). Bei nur 1 qualifizierter Station wird ein Debug-Log geschrieben, aber kein Alarm ausgelöst.
+
+---
+
 ## [0.9.51] – 2026-07-01
 
 ### Behoben
