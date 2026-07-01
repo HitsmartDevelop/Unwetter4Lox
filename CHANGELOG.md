@@ -5,6 +5,14 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.49] – 2026-07-01
+
+### Behoben
+- **Notification-Spam trotz Level-Gate**: `_prev_alarm_gesamt` wurde bei jedem Daemon-Neustart auf -1 zurückgesetzt. Wenn der RC=7-Self-Healing-Mechanismus den Daemon neu startete (sys.exit → Watchdog), wurde beim ersten Zyklus immer ein "Level-Wechsel" erkannt (z.B. -1→1), obwohl sich der Alarm-Level gar nicht geändert hatte. Fix: Auf Startup wird `alarm.gesamt` aus der letzten `state.json` gelesen und als Startwert für `_prev_alarm_gesamt` gesetzt.
+- **RC=7-Startup-Race verbessert**: Nach SIGTERM auf alte Instanz wird jetzt 5s statt 4s gewartet; nach SIGKILL 3s statt 2s. Zusätzlich: wenn keine eigene Prozess-Instanz gefunden wurde (Daemon bereits via `daemon.sh stop` gestoppt), folgt eine 2s-Pause bevor MQTT-Connect, damit der Broker die alte Session freigeben kann.
+
+---
+
 ## [0.9.48] – 2026-06-30
 
 ### Behoben

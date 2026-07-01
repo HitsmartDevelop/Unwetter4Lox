@@ -1580,7 +1580,7 @@ def run():
                 try: os.kill(other, signal.SIGTERM); killed.append(other)
                 except: pass
         if killed:
-            time.sleep(4)   # Länger warten: alte Instanz braucht Zeit für loop_stop()+disconnect()
+            time.sleep(5)   # Alte Instanz braucht Zeit für loop_stop()+disconnect()
             # Prüfen ob noch lebt → SIGKILL
             for other in killed:
                 try:
@@ -1588,10 +1588,15 @@ def run():
                     log.warning(f'Alte Instanz PID {other} noch aktiv – SIGKILL')
                     os.kill(other, signal.SIGKILL)
                 except OSError: pass  # Bereits beendet
-            time.sleep(2)   # Nach SIGKILL: OS braucht Zeit Socket-Cleanup + Broker-Session-Release
+            time.sleep(3)   # Nach SIGKILL: OS + Broker brauchen Zeit für Session-Release
+        else:
+            # Kein eigener Prozess gefunden (z.B. via daemon.sh stop bereits gestoppt),
+            # aber der Broker könnte die alte MQTT-Session noch halten (keepalive).
+            # Kurze Pause verhindert sofortigen RC=7 beim neuen Connect.
+            time.sleep(2)
     except Exception: pass
 
-    log.info(f'Unwetter4Lox v0.9.48 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
+    log.info(f'Unwetter4Lox v0.9.49 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
     log.info(f'Standort: LAT={LAT:.6f} LON={LON:.6f}')
     _typ_namen = {1:'wind',2:'regen',3:'schnee',4:'glatteis',5:'gewitter',6:'hitze',7:'kaelte',8:'hagel'}
     _aktiv_str = ', '.join(_typ_namen[t] for t in sorted(ZAMG_AKTIVE_TYPEN) if t in _typ_namen)
@@ -1607,6 +1612,16 @@ def run():
         except: pass
 
     st = load_state(); st['status'] = 'Initialisierung...'; save_state(st)
+
+    # Letzten Alarm-Level aus state.json wiederherstellen – verhindert Re-Notification bei
+    # Daemon-Neustart wenn sich der Alarm-Level seit dem letzten Lauf nicht geändert hat.
+    # Ohne diese Wiederherstellung würde _prev_alarm_gesamt=-1 dazu führen dass beim ersten
+    # publish_all()-Aufruf immer "Level geändert" erkannt wird (z.B. -1→1 = false positive).
+    global _prev_alarm_gesamt
+    _saved_ges = int((st.get('alarm') or {}).get('gesamt', -1))
+    if _saved_ges >= 0:
+        _prev_alarm_gesamt = _saved_ges
+        log.info(f'notification/alle Gate: Letzter Alarm-Level {_saved_ges} aus State geladen – kein Re-Publish bei gleichem Level')
 
     # Initiale MQTT-Verbindung
     if not mqtt_connect():
