@@ -397,10 +397,12 @@ _last_successful_publish  = 0.0   # Watchdog: wann hat zuletzt ein Publish gekla
 _disconnect_since         = 0.0   # Watchdog: seit wann sind wir getrennt
 _first_disco_time         = 0.0   # Zeit des ERSTEN Disconnects – nur bei rc=0 (Connect) zurückgesetzt
 _last_hard_reset          = 0.0   # Cooldown-Schutz: verhindert mqtt_connect()-Dauerschleifen bei Broker-Ausfall
-_prev_notif_alle          = ''    # Spam-Gate: letzter publizierter notification/alle Text (nur für Log/Debug)
-_prev_notif_alle_ts       = 0.0   # Zeitstempel der letzten notification/alle Veröffentlichung
-_prev_alarm_gesamt        = -1    # Spam-Gate: letztes publiziertes Alarm-Level (−1 = noch nie publiziert)
-_prev_zusammenfassung     = ''    # Letzter alarm/zusammenfassung Text – für Änderungs-Log
+_prev_notif_alle          = ''    # Inhalts-Gate: letzter publizierter notification/alle Text
+_prev_notif_alle_ts       = 0.0   # Zeitstempel der letzten notification/alle Veröffentlichung (Heartbeat)
+_prev_notif_tawes         = ''    # Inhalts-Gate: letzter publizierter notification/tawes Text
+_prev_notif_inca          = ''    # Inhalts-Gate: letzter publizierter notification/inca Text
+_prev_alarm_gesamt        = -1    # Level-Gate: letztes publiziertes Alarm-Level (−1 = noch nie publiziert)
+_prev_zusammenfassung     = ''    # Level-Gate: letzter publizierter alarm/zusammenfassung Text
 
 # RC-Code Bedeutungen (MQTT 3.1.1 CONNACK + paho-interne Disconnect-Codes)
 _MQTT_RC = {
@@ -1434,7 +1436,7 @@ def save_state(data):
         log.warning(f'save_state Fehler (State-Datei nicht aktualisiert): {e}')
 
 def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=None):
-    global _prev_notif_alle, _prev_notif_alle_ts, _prev_alarm_gesamt, _prev_zusammenfassung
+    global _prev_notif_alle, _prev_notif_alle_ts, _prev_notif_tawes, _prev_notif_inca, _prev_alarm_gesamt, _prev_zusammenfassung
     now = datetime.now().astimezone(); ts_iso = now.strftime('%d.%m.%Y %H:%M:%S'); ts_epoch = int(now.timestamp())
     publish('letzter_abruf_datum',  ts_iso); publish('letzter_abruf_epoch', ts_epoch); publish('status/last_seen', ts_epoch)
     publish('status', L['status_ok'] if status_msg == 'OK' else L['status_err'].format(v=status_msg), retain=True)
@@ -1504,15 +1506,15 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
         publish('alarm/konfidenz',     alarm.get('konfidenz', 0))
         publish('alarm/eta_min',       alarm.get('eta_min', -1))
         publish('alarm/regen_trend',   alarm.get('regen_trend', 'unbekannt'))
-        for k in ('wind_quelle','regen_quelle','zusammenfassung'):
+        # wind_quelle/regen_quelle immer senden (Diagnose-Topics für Loxone-Visualisierung)
+        for k in ('wind_quelle','regen_quelle'):
             publish(f'alarm/{k}', alarm.get(k, '–'))
+        # alarm/zusammenfassung: Level-Gate – nur wenn sich Alarm-Level ändert (siehe unten)
 
-    # Notifications – inca und tawes IMMER senden (Loxone kann unabhängig anzeigen)
+    # Notification-Texte berechnen (Gate-Entscheidung weiter unten)
     notif_alle = ''
     nt_inca  = _notification_inca(inca, alarm)    if inca  else ''
     nt_tawes = _notification_tawes(tawes, alarm)  if tawes else ''
-    publish('notification/inca',  nt_inca  or '')
-    publish('notification/tawes', nt_tawes or '')
 
     # Tageswarnung: ZAMG-Warnungen 0-8h in der Zukunft → Frühinfo für Morgenroutine
     notif_tages = (zamg or {}).get('notification_tageswarnung', '')
@@ -1536,29 +1538,39 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
         # Kein Alarm: Tageswarnung weiterleiten wenn vorhanden, sonst leer
         notif_alle = notif_tages if notif_tages else ''
 
-    # alarm/zusammenfassung Änderung im Log festhalten (Alarm aktiv → immer, Alarm=0 → nur bei Änderung)
-    _zusf_aktuell = (alarm or {}).get('zusammenfassung', '')
-    if _zusf_aktuell != _prev_zusammenfassung:
-        if a_ges >= 1:
-            log.info(f'[Status] {_zusf_aktuell}')
-        elif _prev_zusammenfassung:
-            log.info('[Status] Alarm aufgehoben – keine aktive Warnung')
-        _prev_zusammenfassung = _zusf_aktuell
-
-    # Spam-Gate: nur publizieren wenn sich Alarm-LEVEL ändert (0→1, 1→2 usw.) oder 30-Min-Heartbeat
-    # Detailänderungen innerhalb des gleichen Levels (ETA, km/h, Sub-Alarm-Text) lösen KEINE neue Push-Meldung aus
+    # alarm/zusammenfassung: Level-Gate – nur publizieren wenn sich Alarm-Level ändert
+    # Stabiler Statustext für Loxone-Automatisierung: kein Rauschen durch ETA/km/h-Drift
     _now = time.time()
     _level_changed = (a_ges != _prev_alarm_gesamt)
-    _heartbeat     = (_now - _prev_notif_alle_ts) > 1800
-    if _level_changed or _heartbeat:
-        publish('notification/alle', notif_alle)
-        if _level_changed:
-            log.info(f'[Notification] Level {_prev_alarm_gesamt}→{a_ges} | {notif_alle}')
+    _zusf_aktuell  = (alarm or {}).get('zusammenfassung', '')
+    if _level_changed:
+        publish('alarm/zusammenfassung', _zusf_aktuell or '–')
+        if a_ges >= 1:
+            log.info(f'[Status] Level {_prev_alarm_gesamt}→{a_ges} | {_zusf_aktuell}')
         else:
-            log.debug(f'[Notification] Heartbeat (Level {a_ges} unverändert) | {notif_alle}')
-        _prev_alarm_gesamt  = a_ges
+            log.info(f'[Status] Alarm aufgehoben (Level {_prev_alarm_gesamt}→0)')
+    _prev_zusammenfassung = _zusf_aktuell
+    _prev_alarm_gesamt    = a_ges
+
+    # notification/alle: Inhalts-Gate + 30-Min-Heartbeat
+    # Dank _nkm/_nmm/_neta-Rundung (10 km/h, 10 mm/h, 5 min) kein Spam bei kleinen Schwankungen
+    _heartbeat = (_now - _prev_notif_alle_ts) > 1800
+    if notif_alle != _prev_notif_alle or _heartbeat:
+        publish('notification/alle', notif_alle)
+        if notif_alle != _prev_notif_alle:
+            log.info(f'[Notification] Text geändert | {notif_alle}')
+        else:
+            log.debug(f'[Notification] Heartbeat (Inhalt unverändert) | {notif_alle}')
         _prev_notif_alle    = notif_alle
         _prev_notif_alle_ts = _now
+
+    # notification/tawes + notification/inca: Inhalts-Gate (Level-Change irrelevant)
+    if nt_tawes != _prev_notif_tawes:
+        publish('notification/tawes', nt_tawes or '')
+        _prev_notif_tawes = nt_tawes
+    if nt_inca != _prev_notif_inca:
+        publish('notification/inca', nt_inca or '')
+        _prev_notif_inca = nt_inca
 
     # INCA: Felder heißen direkt fx_jetzt/ff_jetzt/rr_jetzt/pt_jetzt – keine Aliases nötig
     inca_st = {k: v for k, v in (inca or {}).items() if k != '_api_ok'}
@@ -1637,7 +1649,7 @@ def run():
             time.sleep(2)
     except Exception: pass
 
-    log.info(f'Unwetter4Lox v0.9.55 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
+    log.info(f'Unwetter4Lox v0.9.56 gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
     log.info(f'Standort: LAT={LAT:.6f} LON={LON:.6f}')
     _typ_namen = {1:'wind',2:'regen',3:'schnee',4:'glatteis',5:'gewitter',6:'hitze',7:'kaelte',8:'hagel'}
     _aktiv_str = ', '.join(_typ_namen[t] for t in sorted(ZAMG_AKTIVE_TYPEN) if t in _typ_namen)

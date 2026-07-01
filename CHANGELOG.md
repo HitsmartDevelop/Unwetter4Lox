@@ -5,6 +5,18 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.56] – 2026-07-01
+
+### Geändert
+- **Gate-Logik für MQTT-Topics umgekehrt**:
+  - `alarm/zusammenfassung` hat jetzt ein **Level-Gate**: Publikation nur noch wenn sich `alarm/gesamt` ändert (0→1, 1→2, 2→3 usw.). Innerhalb des gleichen Levels bleibt der Topic stabil – ideal für Loxone-Automatisierungen die auf Zustandswechsel triggern.
+  - `notification/alle` hat jetzt ein **Inhalts-Gate** (war: Level-Gate): Publikation wenn sich der gerundete Text ändert, plus 30-Min-Heartbeat. Level-Changes ohne Textänderung lösen keinen neuen Publish aus.
+  - `notification/tawes` und `notification/inca` haben jetzt ebenfalls ein **Inhalts-Gate**: Publikation nur wenn sich der Text ändert (war: jeder Zyklus). Dank der Rundungshelfer (`_nkm` 10 km/h, `_nmm` 10 mm/h, `_neta` 5 min) kein Spam durch kleine Messwert-Schwankungen.
+  - `alarm/wind_quelle` und `alarm/regen_quelle` bleiben unverändert: werden jeden Zyklus publiziert (Diagnose-Topics).
+- **Log-Ausgaben angepasst**: `[Status]` feuert bei Level-Änderung (nicht Textänderung), `[Notification]` bei Inhaltsänderung.
+
+---
+
 ## [0.9.55] – 2026-07-01
 
 ### Behoben

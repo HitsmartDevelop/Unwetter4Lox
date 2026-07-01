@@ -312,9 +312,13 @@ Textmeldungen für Push-Benachrichtigungen – in Alltagssprache, auch ohne Mete
 
 > **Entwarnung:** Es gibt kein separates `notification/entwarnung`-Topic. Bei einem Übergang von `alarm/gesamt ≥ 1` auf `0` wird `alarm/entwarnung` einmalig auf `1` gesetzt und `notification/alle` enthält den Entwarnung-Text (`✅ Entwarnung – alle Wetterwarnungen aufgehoben.`).
 
-**Hinweis:** `notification/inca` und `notification/tawes` werden immer gesendet (auch ohne aktiven Alarm), damit Loxone eigenständig entscheiden kann, was angezeigt wird. Bei `alarm/gesamt = 0` enthält `notification/alle` den Tageswarnung-Text oder ist leer.
+Bei `alarm/gesamt = 0` enthält `notification/alle` den Tageswarnung-Text oder ist leer.
 
-**Spam-Schutz für `notification/alle`:** Eine neue Push-Nachricht wird nur gesendet wenn sich das **Alarm-Level ändert** (z. B. 0→1, 1→2, 2→3 oder zurück). Detailänderungen innerhalb desselben Levels – aktuelle km/h-Werte, ETA-Minuten, Sub-Alarm-Texte – lösen keine neue Meldung aus. Zusätzlich runden die Notification-Texte Messwerte auf gröbere Stufen (Wind: 10 km/h, Regen: 10 mm/h, ETA: 5 Min.), damit auch bei einem Level-Übergang die Formulierung stabil bleibt. Alle 30 Minuten erscheint ein stiller Heartbeat-Publish (MQTT-Reconnect-Robustheit).
+**Spam-Schutz – zwei getrennte Gate-Mechanismen:**
+
+- **`alarm/zusammenfassung` – Level-Gate:** Wird nur neu veröffentlicht wenn sich `alarm/gesamt` ändert (z. B. 0→1, 1→2 oder zurück). Der Topic bleibt innerhalb des gleichen Levels stabil – ideal für Loxone-Automatisierungen die auf Zustandswechsel triggern. ETA-Drift, km/h-Schwankungen oder Sub-Alarm-Textänderungen innerhalb desselben Levels lösen keinen neuen Publish aus.
+
+- **`notification/alle`, `notification/tawes`, `notification/inca` – Inhalts-Gate:** Eine neue Meldung wird gesendet wenn sich der **Inhalt** des Textes ändert – unabhängig vom Alarm-Level. Die Notification-Texte runden Messwerte auf gröbere Stufen (Wind: 10 km/h, Regen: 10 mm/h, ETA: 5 Min.), sodass kleine Messschwankungen die Formulierung nicht ändern und damit keinen Publish auslösen. `notification/alle` hat zusätzlich einen 30-Minuten-Heartbeat-Publish (MQTT-Reconnect-Robustheit).
 
 ---
 
