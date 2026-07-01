@@ -1,6 +1,6 @@
 # Unwetter4Lox
 
-**LoxBerry-Plugin für automatische Unwettererkennung und Wetterautomatisierung. Version 0.9.48**
+**LoxBerry-Plugin für automatische Unwettererkennung und Wetterautomatisierung. Version 0.9.52**
 
 Unwetter4Lox kombiniert drei offizielle österreichische Wetterdatenquellen der GeoSphere Austria und berechnet daraus einen einheitlichen Alarmstatus mit bis zu 30 Minuten Vorlaufzeit. Alle Daten werden via MQTT an den Loxone Miniserver geliefert – ein einziger Wert pro Kategorie reicht für zuverlässige Automatisierungen.
 
@@ -60,7 +60,7 @@ Das Plugin fragt alle TAWES-Stationen im einstellbaren Umkreis (Standard: 120 km
 
 - **Upstream-Erkennung:** Welche Stationen liegen in der Windrichtung (konfigurierbarer Halbwinkel, Standard ±45°)? Das Wetter kommt von dort.
 - **Wind-Konsens:** Mindestens 30% der Upstream-Tal-Stationen (absolut mind. 2) müssen Böen ≥ BOEN_ALARM melden. Eine einzelne Station löst nie `alarm/wind` aus. Alpine Stationen (> konfigurierte Seehöhe) werden ausgeschlossen.
-- **Wind-Kaskade:** Erkennt zeitlich gestaffelte Böen upstream (Station weit weg zuerst, dann näher). Gibt Stufe 1 als Vorwarnung – auch ohne Konsens-Bestätigung.
+- **Wind-Kaskade:** Erkennt zeitlich gestaffelte Böen upstream (Station weit weg zuerst, dann näher). Mindestens 2 Upstream-Stationen müssen den Böenanstieg zeigen. Gibt Stufe 1 als Vorwarnung – auch ohne Konsens-Bestätigung.
 - **Regen upstream:** Wenn Upstream-Stationen Regen melden (nur letzte 30 Min.), bestätigt das den INCA-Nowcast.
 - **Physik-ETA:** Entfernung der nächsten Upstream-Station mit Regen geteilt durch Windgeschwindigkeit = physikalische Ankunftszeit. Vollständig unabhängig vom INCA-Modell.
 - **Lokal-Regen:** Regen innerhalb des konfigurierten Lokal-Umkreises (Standard: 25 km), unabhängig von der Windrichtung.
@@ -171,7 +171,7 @@ Alle `alarm/`-Topics verwenden einheitliche Stufen:
 | INCA + TAWES | `fx_max_60min` ≥ 2× BOEN_ALARM | **2** |
 | INCA + TAWES | `fx_max_60min` ≥ 3× BOEN_ALARM | **3** |
 | TAWES Konsens | Upstream-Böen ≥ BOEN_ALARM | **1** (max ohne INCA) |
-| TAWES Wind-Kaskade | Böen upstream ≥ WIND_KASKADE_SCHWELLE_PCT% von BOEN_ALARM und zunehmend | **1** (Vorwarnung) |
+| TAWES Wind-Kaskade | ≥2 Upstream-Stationen mit Böen ≥ WIND_KASKADE_SCHWELLE_PCT% von BOEN_ALARM und zunehmend (+15%) | **1** (Vorwarnung) |
 | ZAMG | Wind-Warnung Orange | **2** |
 | ZAMG | Wind-Warnung Rot/Lila | **3** |
 
@@ -436,9 +436,9 @@ Nachricht: notification/alle
 
 **Autostart nach Reboot:** Der Daemon startet automatisch 120 Sekunden nach dem Systemstart (Verzögerung damit der MQTT-Broker bereits läuft). Eingerichtet via `/etc/cron.d/unwetter4lox` (root-owned, überlebt Plugin-Updates).
 
-**Täglicher Neustart:** Täglich um 03:00 Uhr wird der Daemon automatisch neu gestartet. Dies bereinigt potenzielle MQTT-Langzeitprobleme.
+**Täglicher Neustart:** Täglich um 03:00 Uhr wird der Daemon automatisch neu gestartet. Dank Log-Rotation (max. 10 MB pro Datei, 3 Backups) ist ein täglicher Neustart nicht mehr zwingend erforderlich – er bleibt als Sicherheitsnetz aktiv.
 
-**Watchdog (alle 5 min):** Ein Cron-Job prüft ob der Daemon noch läuft. Bei einem Absturz werden PID-Datei und state.json gelöscht und der Daemon neu gestartet.
+**Watchdog (alle 5 min):** Ein Cron-Job prüft ob der Daemon noch läuft. Bei einem Absturz wird nur die PID-Datei gelöscht (nicht `state.json` – der gespeicherte Alarmzustand bleibt erhalten), dann wartet der Watchdog 15 Sekunden und prüft via `pgrep` ob der Prozess wirklich fehlt, bevor er neu startet.
 
 **Log-Historie:** Bei jedem Daemon-Start wird eine neue Log-Datei angelegt (Zeitstempel im Dateinamen). Im Log-Tab sind alle vergangenen Sitzungen der letzten 7 Tage auswählbar – so gehen Logs bei einem Neustart nicht verloren.
 
@@ -480,7 +480,7 @@ Bei einem ETA-Signal (Regen kommt in X Minuten laut INCA) und gleichzeitiger TAW
 Wenn nur INCA ein Signal zeigt (keine TAWES-Bestätigung, keine ZAMG-Warnung) ist die Konfidenz naturgemäß niedrig. Das ist das System das korrekt funktioniert – einzelne Quellen werden skeptisch behandelt.
 
 **Warum löst eine einzelne Wetterstation einen Wind-Alarm aus?**
-Prüfe `alarm/wind_quelle`. Wenn dort `INCA (Xkm/h)` steht, kommt der Alarm vom Nowcast-Modell – das braucht keinen Stations-Konsens. Wenn es `TAWES_STURM` ist: TAWES benötigt mind. 2 Stationen und 30% der Upstream-Stationen.
+Prüfe `alarm/wind_quelle`. Wenn dort `INCA (Xkm/h)` steht, kommt der Alarm vom Nowcast-Modell – das braucht keinen Stations-Konsens. Wenn es `TAWES_STURM` ist: TAWES benötigt mind. 2 Stationen und 30% der Upstream-Stationen. Wenn es `TAWES_KASKADE` ist: Die Kaskaden-Vorwarnung benötigt ebenfalls mind. 2 Upstream-Stationen mit nachweislichem Böenanstieg (+15%).
 
 **Regen-Alarm obwohl kein Regen sichtbar?**
 Prüfe `alarm/regen_quelle`. `TAWES_LOK (Station 12km ...)` bedeutet eine Station im Lokal-Umkreis hat Regen gemeldet. Lokal-Umkreis in den Einstellungen verkleinern oder REGEN_ALARM erhöhen.

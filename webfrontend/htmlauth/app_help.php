@@ -315,7 +315,12 @@ render_header('app_help');
 <details class="sl-details-nested">
 <summary>Warum löst eine einzelne Station keinen Wind-Alarm aus?</summary>
 <div class="sl-details-body">
-<p>TAWES Wind-Alarm erfordert Konsens: ≥30% der Upstream-Tal-Stationen (absolut ≥2) müssen Böen ≥ BOEN_ALARM melden. Prüfe <code>alarm/wind_quelle</code>. <code>TAWES_KASKADE</code> = Stufe 1 als Vorwarnung ohne Konsens (beabsichtigt).</p>
+<p>TAWES Wind-Alarm erfordert immer Bestätigung durch mehrere Stationen:</p>
+<ul>
+    <li><b>Konsens-Sturm (<code>TAWES_STURM</code>):</b> ≥30% der Upstream-Tal-Stationen (absolut ≥2) müssen Böen ≥ BOEN_ALARM melden.</li>
+    <li><b>Wind-Kaskade (<code>TAWES_KASKADE</code>):</b> Ebenfalls mind. 2 Upstream-Stationen müssen Böen ≥ Kaskaden-Schwelle <em>und</em> einen Anstieg von ≥15% zeigen. Eine einzelne Station kann ein lokales Phänomen oder Messartefakt sein.</li>
+</ul>
+<p>Prüfe <code>alarm/wind_quelle</code> um zu sehen welche Quelle einen Alarm ausgelöst hat. Bei <code>INCA</code> kommt der Alarm vom Nowcast-Modell – das braucht keinen Stations-Konsens.</p>
 </div>
 </details>
 
@@ -389,8 +394,8 @@ render_header('app_help');
 <summary>Was ist die Wind-Kaskade?</summary>
 <div class="sl-details-body">
 <p>Die Wind-Kaskade erkennt, wenn Böen an Upstream-Stationen <b>deutlich zunehmen</b> – ein Zeichen für eine nahende Sturmfront – bevor der eigentliche Konsens-Alarm (≥ 30 % der Stationen über Schwelle) ausgelöst wird.</p>
-<p><b>Auslösebedingung:</b> Mindestens eine Upstream-Station misst Böen ≥ der konfigurierten <em>Wind-Kaskade Auslöseschwelle</em> (Einstellungen → TAWES 360°, Standard: 70 % von BOEN_ALARM) <em>und</em> diese Böen sind in den letzten 20 Minuten um mindestens 15 % gestiegen.</p>
-<p><b>Ergebnis:</b> <code>alarm/wind=1</code> als Vorwarnung + ETA (<code>tawes/wind_kaskade_eta_min</code>) aus Distanz zur nächsten betroffenen Station geteilt durch die Windgeschwindigkeit.</p>
+<p><b>Auslösebedingung:</b> Mindestens <b>zwei</b> Upstream-Stationen messen Böen ≥ der konfigurierten <em>Wind-Kaskade Auslöseschwelle</em> (Einstellungen → TAWES 360°, Standard: 70 % von BOEN_ALARM) <em>und</em> diese Böen sind in den letzten 20 Minuten um mindestens 15 % gestiegen. Eine einzelne Station reicht bewusst nicht aus – sie kann ein lokales Phänomen oder Messartefakt sein.</p>
+<p><b>Ergebnis:</b> <code>alarm/wind=1</code> als Vorwarnung + ETA (<code>tawes/wind_kaskade_eta_min</code>) aus Distanz zur nächsten betroffenen Station geteilt durch die Windgeschwindigkeit. Der Notification-Text zeigt „Vorwarnung – Böenanstieg an Upstream-Stationen erkannt" (nicht „bestätigt" – das ist Konsens-Sturm).</p>
 <p><b>Schwelle einstellen:</b> 70 % ist der empfohlene Standardwert. Niedriger (z.B. 50 %) = frühere Warnung, mehr Fehlalarme. Höher (z.B. 90 %) = nur bei wirklich starkem Aufwind. 100 % deaktiviert die Kaskade praktisch.</p>
 </div>
 </details>
