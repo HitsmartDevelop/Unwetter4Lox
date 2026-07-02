@@ -1,8 +1,14 @@
 """Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
-DAEMON_VERSION = '0.9.64'
+DAEMON_VERSION = '0.9.65'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
 try: import fcntl  # Exklusiv-Lock – nur auf Linux/LoxBerry verfügbar
 except ImportError: fcntl = None
+
+# Prozessname setzen: erscheint in ss -tp / ps / top als "Unwetter4Lox" statt "python3"
+try:
+    with open('/proc/self/comm', 'w') as _f: _f.write('Unwetter4Lox')
+except OSError:
+    pass
 from logging.handlers import RotatingFileHandler
 from datetime import datetime, timezone, timedelta
 from collections import deque
