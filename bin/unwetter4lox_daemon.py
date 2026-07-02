@@ -1,5 +1,5 @@
 """Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
-DAEMON_VERSION = '0.9.63'
+DAEMON_VERSION = '0.9.64'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
 try: import fcntl  # Exklusiv-Lock – nur auf Linux/LoxBerry verfügbar
 except ImportError: fcntl = None
@@ -395,9 +395,10 @@ try:
     MQTT_OK = True
 except: MQTT_OK = False
 
-# Client-ID: PID-Suffix macht jede Instanz eindeutig – zwei Instanzen können sich
-# niemals gegenseitig beim Broker kicken (verhindert RC=7-Loop definitiv)
-_MQTT_CLIENT_ID = f"u4l-{socket.gethostname().split('.')[0][:8].replace(' ','-')}-{os.getpid()}"
+# Client-ID: lesbarer Name + Hostname → erscheint sauber im Broker (z.B. "Unwetter4Lox-loxberry").
+# Stabil über Neustarts hinweg (kein PID-Suffix) → Mosquitto sieht Reconnect als selben Client.
+# RC=7-Schutz übernimmt der fcntl.flock Exklusiv-Lock in run() – nie zwei Instanzen gleichzeitig.
+_MQTT_CLIENT_ID = f"Unwetter4Lox-{socket.gethostname().split('.')[0][:20].replace(' ', '-')}"
 
 mqtt_client     = None
 _mqtt_connected = threading.Event()
@@ -1717,8 +1718,8 @@ def run():
     # - SIGTERM kann mit PermissionError fehlschlagen (z.B. LoxBerry-Restart startet als anderer User)
     # - Bei SIGTERM-Fehler blieb killed=[] → kein SIGKILL-Nachlegen → alte Instanz lief weiter → RC=7
     # - SIGKILL wird vom Kernel direkt ausgeführt, OS sendet sofort TCP-RST an MQTT-Broker
-    # - PID-basierter _MQTT_CLIENT_ID stellt zusätzlich sicher: auch wenn eine alte Instanz
-    #   überlebt, hat sie eine andere Client-ID → kein Broker-Kick der neuen Instanz möglich
+    # - flock Exklusiv-Lock stellt sicher dass nie zwei Instanzen gleichzeitig laufen
+    #   → kein RC=7-Loop trotz stabilem (nicht PID-basiertem) Client-ID
     try:
         result = subprocess.run(
             ['pgrep', '-f', 'unwetter4lox_daemon.py'],
