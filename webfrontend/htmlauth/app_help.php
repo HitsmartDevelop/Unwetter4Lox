@@ -327,7 +327,13 @@ render_header('app_help');
 <details class="sl-details-nested">
 <summary>MQTT-Verbindung bricht regelmäßig ab?</summary>
 <div class="sl-details-body">
-<p>Zwei gleichzeitig laufende Daemon-Instanzen kicken sich gegenseitig. Der Daemon beendet alte Instanzen beim Start automatisch. Überwache <code>status/mqtt_reconnects</code> – sollte bei stabiler Verbindung nicht wachsen.</p>
+<p>Der Daemon hält die MQTT-Verbindung dauerhaft aufrecht – ein Neuverbinden passiert nur wenn die Verbindung tatsächlich unterbrochen war. Mögliche Ursachen:</p>
+<ul>
+    <li><b>Mehrere Daemon-Instanzen:</b> Zwei Instanzen mit gleicher Client-ID kicken sich gegenseitig. Ein <code>fcntl.flock</code>-Exklusiv-Lock beim Start verhindert das. Überwache <code>status/mqtt_reconnects</code> – sollte bei stabiler Verbindung nicht wachsen.</li>
+    <li><b>MQTT-Broker Neustart:</b> paho-mqtt reconnectet automatisch mit Exponential-Backoff (30s→300s). Kein Reconnect-Sturm auch wenn mehrere Plugins gleichzeitig reconnecten.</li>
+    <li><b>zombie TCP:</b> keepalive=120s erkennt tote Verbindungen in max. 180s und reconnectet automatisch – kein manuelles Eingreifen nötig.</li>
+</ul>
+<p>Der Daemon erscheint im Broker und in <code>ss -tp</code> unter dem Namen <b>Unwetter4Lox-{hostname}</b> – stabil über Neustarts hinweg.</p>
 </div>
 </details>
 

@@ -5,6 +5,39 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.65] – 2026-07-02
+
+### Behoben
+- **Prozessname in ss/ps/top**: Der Daemon erscheint jetzt als `Unwetter4Lox` statt `python3`. Setzt `/proc/self/comm` direkt beim Start (kein externes Paket nötig, Linux-Limit 15 Zeichen passt).
+
+---
+
+## [0.9.64] – 2026-07-02
+
+### Geändert
+- **Saubere MQTT Client-ID**: `Unwetter4Lox-{hostname}` statt `u4l-hostname-PID`. Lesbar im Broker (MQTT Explorer, Broker-Logs). Stabil über Neustarts hinweg – Mosquitto sieht Reconnect als selben Client. RC=7-Schutz übernimmt der `fcntl.flock` Exklusiv-Lock (nie zwei Instanzen gleichzeitig) – PID-Suffix nicht mehr nötig.
+
+---
+
+## [0.9.63] – 2026-07-02
+
+### Behoben
+- **MQTT Reconnect-Sturm bei Broker-Ausfall**: `reconnect_delay_set(5, 60)` → `(30, 300)` – Exponential-Backoff startet bei 30s statt 5s. Mehrere Plugins konnten Mosquitto bei gleichzeitigem Reconnect überlasten.
+- **keepalive reduziert**: 60s → 120s. PINGREQ/PINGRESP nur alle 2 Minuten statt 1 Minute – weniger Traffic. Zombie-TCP wird trotzdem in max. 180s erkannt (1.5× keepalive) und paho reconnectet automatisch.
+- **Hard-Reset zu aggressiv**: Schwelle von 300s auf 600s erhöht, Cooldown von 300s auf 900s. paho hat mit Backoff 30→300s genug Zeit selbst zu reconnecten bevor ein Hard-Reset eingreift.
+- **Zombie-TCP-Watchdog feuerte auch bei gesunder Verbindung**: Watchdog-Schwelle von 1800s auf 3600s erhöht. Hauptschutz ist jetzt keepalive=120s – der Watchdog bleibt nur als letzter Ausweg für defekte TCP-Stacks.
+
+---
+
+## [0.9.62] – 2026-07-02
+
+### Behoben
+- **SIGKILL-Fehler "anderer User" beim Daemon-Start**: Root Cause war die Web-UI (`ajax.php` ruft `sudo daemon start` ohne `-u loxberry`). Python startete als root. Cron/Watchdog (loxberry) konnte ihn nicht SIGKILLen → `except: pass` schluckte den `PermissionError` still, danach blockierte `fcntl.flock(LOCK_EX)` ewig (Lock-Holder war noch am Leben). Fix: `daemon/daemon` start-Case verwendet jetzt `runuser -u loxberry` wenn als root ausgeführt.
+- **Lock-Timeout: SIGTERM-Fallback fehlte**: Im Lock-Timeout-Block wurde `PermissionError` bei SIGKILL still geschluckt (kein Log, kein SIGTERM-Fallback). Fix: expliziter `PermissionError`-Handler mit Log-Meldung und SIGTERM-Fallback (analog zum post-lock pgrep-Block).
+- **Blockierendes flock konnte ewig hängen**: `fcntl.flock(LOCK_EX)` (blockierend) nach fehlgeschlagenem SIGKILL hing ewig wenn der Lock-Holder nicht starb. Fix: 15s-Timeout-Loop mit nicht-blockierendem `LOCK_NB` + Warn-Log wenn Lock nach 15s immer noch nicht frei.
+
+---
+
 ## [0.9.61] – 2026-07-02
 
 ### Behoben

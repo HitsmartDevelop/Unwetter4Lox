@@ -1,6 +1,6 @@
 # Unwetter4Lox
 
-**LoxBerry-Plugin für automatische Unwettererkennung und Wetterautomatisierung. Version 0.9.52**
+**LoxBerry-Plugin für automatische Unwettererkennung und Wetterautomatisierung. Version 0.9.65**
 
 Unwetter4Lox kombiniert drei offizielle österreichische Wetterdatenquellen der GeoSphere Austria und berechnet daraus einen einheitlichen Alarmstatus mit bis zu 30 Minuten Vorlaufzeit. Alle Daten werden via MQTT an den Loxone Miniserver geliefert – ein einziger Wert pro Kategorie reicht für zuverlässige Automatisierungen.
 
@@ -446,7 +446,7 @@ Nachricht: notification/alle
 
 **Log-Historie:** Bei jedem Daemon-Start wird eine neue Log-Datei angelegt (Zeitstempel im Dateinamen). Im Log-Tab sind alle vergangenen Sitzungen der letzten 7 Tage auswählbar – so gehen Logs bei einem Neustart nicht verloren.
 
-**MQTT-Robustheit:** paho-mqtt `loop_start()` + `reconnect_delay_set(5s, 60s)` sorgen für automatische Wiederverbindung. Die Client-ID enthält den Hostnamen um Konflikte bei mehreren Instanzen zu vermeiden. Ein Watchdog erkennt Zombie-TCP-Verbindungen nach 30 Minuten.
+**MQTT-Robustheit:** paho-mqtt `loop_start()` + `reconnect_delay_set(30s, 300s)` sorgen für automatische Wiederverbindung mit sanftem Exponential-Backoff (kein Reconnect-Sturm bei Broker-Ausfall). Der Daemon registriert sich im Broker unter dem lesbaren Namen `Unwetter4Lox-{hostname}` (sichtbar in MQTT Explorer, `ss -tp` und `ps`). keepalive=120s erkennt zombie TCP-Verbindungen automatisch ohne manuelle Eingriffe. Ein Hard-Reset greift nur wenn die Verbindung länger als 10 Minuten unterbrochen ist.
 
 **INCA Parallel-Abruf:** Die 4 INCA API-Parameter (ff, fx, rr, pt) werden gleichzeitig abgerufen. Bei API-Timeouts dauert ein Zyklus maximal ~15 Sekunden.
 
