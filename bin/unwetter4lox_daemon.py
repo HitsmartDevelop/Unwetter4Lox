@@ -1,6 +1,8 @@
 """Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
-DAEMON_VERSION = '0.9.60'
+DAEMON_VERSION = '0.9.61'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
+try: import fcntl  # Exklusiv-Lock – nur auf Linux/LoxBerry verfügbar
+except ImportError: fcntl = None
 from logging.handlers import RotatingFileHandler
 from datetime import datetime, timezone, timedelta
 from collections import deque
@@ -31,6 +33,7 @@ os.makedirs(SESSIONDIR, exist_ok=True)
 STATE_FILE         = os.path.join(DATADIR, 'state.json')
 TAWES_CACHE_FILE   = os.path.join(DATADIR, 'tawes_stations.json')
 PID_FILE           = os.path.join(LOGDIR,  'daemon.pid')
+LOCK_FILE          = os.path.join(LOGDIR,  'daemon.lock')
 
 # ---------------------------------------------------------------------------
 # LoxBerry Logging Initialisierung
@@ -117,7 +120,7 @@ def _on_signal(signum, frame):
     # Falsche Reihenfolge (loop_stop zuerst) führt zu RC=7-Loop: Thread wacht auf,
     # macht einen Reconnect-Versuch BEVOR er den Stop-Flag prüft → Ghost-Reconnect
     # kickt die neue Daemon-Instanz.
-    global mqtt_client
+    global mqtt_client, _lock_fd
     if mqtt_client:
         try: mqtt_client.disconnect()   # zuerst: verhindert Reconnect-Versuch im Thread
         except: pass
@@ -125,6 +128,9 @@ def _on_signal(signum, frame):
         except: pass
     if os.path.exists(PID_FILE):
         try: os.remove(PID_FILE)
+        except: pass
+    if _lock_fd is not None and fcntl is not None:
+        try: fcntl.flock(_lock_fd, fcntl.LOCK_UN); _lock_fd.close()
         except: pass
     sys.exit(0)
 
@@ -389,8 +395,9 @@ try:
     MQTT_OK = True
 except: MQTT_OK = False
 
-# Client-ID: Hostname-Suffix verhindert Konflikte mit anderen Instanzen/Geräten
-_MQTT_CLIENT_ID = f"unwetter4lox-{socket.gethostname().split('.')[0][:12].replace(' ', '-')}"
+# Client-ID: PID-Suffix macht jede Instanz eindeutig – zwei Instanzen können sich
+# niemals gegenseitig beim Broker kicken (verhindert RC=7-Loop definitiv)
+_MQTT_CLIENT_ID = f"u4l-{socket.gethostname().split('.')[0][:8].replace(' ','-')}-{os.getpid()}"
 
 mqtt_client     = None
 _mqtt_connected = threading.Event()
@@ -408,6 +415,7 @@ _prev_notif_inca          = ''    # Inhalts-Gate: letzter publizierter notificat
 _prev_alarm_gesamt        = -1    # Level-Gate: letztes publiziertes Alarm-Level (−1 = noch nie publiziert)
 _prev_zusammenfassung     = ''    # Level-Gate: letzter publizierter alarm/zusammenfassung Text
 _last_mqtt_error_text     = ''    # Letzter MQTT-Disconnect-Grund (für status/mqtt_fehler Topic)
+_lock_fd                  = None  # Exklusiv-Lock File-Descriptor (fcntl.flock)
 
 # RC-Code Bedeutungen (MQTT 3.1.1 CONNACK + paho-interne Disconnect-Codes)
 _MQTT_RC = {
@@ -440,7 +448,8 @@ def _on_connect(c, u, f, rc):
 def _on_disconnect(c, u, rc):
     global _mqtt_reconnect_count, _disconnect_since, _first_disco_time, _last_mqtt_error_text
     _mqtt_connected.clear()
-    _mqtt_reconnect_count += 1
+    if rc != 0:
+        _mqtt_reconnect_count += 1  # Nur bei unerwarteter Trennung zählen (nicht bei sauberem Disconnect)
     if _disconnect_since == 0.0:
         _disconnect_since = time.time()
     if _first_disco_time == 0.0:
@@ -460,12 +469,14 @@ def mqtt_connect():
     global mqtt_client, _mqtt_reconnect_count
     if not MQTT_OK: return False
     # Alten Client vollständig beenden bevor neuer erstellt wird
+    # KRITISCHE REIHENFOLGE: disconnect() ZUERST, dann loop_stop()!
+    # disconnect() setzt paho-intern cs_disconnecting → Thread macht keinen Reconnect mehr.
     if mqtt_client is not None:
         try:
-            mqtt_client.loop_stop()   # Blockiert bis Background-Thread beendet
+            mqtt_client.disconnect()  # ZUERST: verhindert Ghost-Reconnect im Background-Thread
         except: pass
         try:
-            mqtt_client.disconnect()
+            mqtt_client.loop_stop()   # DANN: wartet bis Thread sauber beendet
         except: pass
         mqtt_client = None
         time.sleep(1.5)  # Längere Pause: OS-Socket-Release + Broker-Cleanup
@@ -1637,11 +1648,53 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
 MQTT_WATCHDOG_TIMEOUT = 1800
 
 def run():
-    # Vor dem Start: sicherstellen dass keine ältere Python-Instanz noch läuft.
-    # Wichtig: SIGTERM allein reicht nicht – paho's Background-Thread kann kurz nach
-    # sys.exit() noch einen Reconnect versuchen und die neue Instanz kicken (→ RC=7-Loop).
-    # Daher: SIGTERM senden, 2s warten, bei Bedarf SIGKILL nachlegen, nochmal 1s warten.
+    # Instanz-Exklusiv-Lock: verhindert Doppelstart auch bei Race-Conditions.
+    # (LoxBerry-Restart UND @reboot-Cron starten gleichzeitig → erster gewinnt Lock)
+    # Der Lock wird in _on_signal() freigegeben wenn der Daemon sauber beendet wird.
+    global _lock_fd
     my_pid = os.getpid()
+    if fcntl is not None:
+        try:
+            _lock_fd = open(LOCK_FILE, 'w')
+            fcntl.flock(_lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (IOError, OSError):
+            log.warning('Lock belegt – warte bis alte Instanz beendet (max. 12s)...')
+            deadline = time.time() + 12
+            got_lock = False
+            while time.time() < deadline:
+                try:
+                    fcntl.flock(_lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    got_lock = True
+                    break
+                except (IOError, OSError):
+                    time.sleep(1)
+            if not got_lock:
+                log.warning('Lock-Timeout – töte alle alten Instanzen mit SIGKILL')
+                try:
+                    r = subprocess.run(['pgrep', '-f', 'unwetter4lox_daemon.py'], capture_output=True, text=True)
+                    for pid_str in r.stdout.strip().split():
+                        try:
+                            other = int(pid_str)
+                            if other != my_pid: os.kill(other, signal.SIGKILL)
+                        except: pass
+                except: pass
+                time.sleep(3)
+                try: fcntl.flock(_lock_fd, fcntl.LOCK_EX)  # Blockierend – sollte jetzt klappen
+                except: pass
+
+    # PID-Datei früh schreiben: schließt Watchdog-Race-Window.
+    # Ohne frühes Schreiben könnte der Watchdog (1-59/5 cron) uns als abgestürzt
+    # werten und einen zweiten Start auslösen bevor wir die PID-Datei anlegen.
+    try:
+        with open(PID_FILE, 'w') as f: f.write(str(my_pid))
+    except: pass
+
+    # Alte Instanzen hart beenden. Wir verwenden SIGKILL weil:
+    # - SIGTERM kann mit PermissionError fehlschlagen (z.B. LoxBerry-Restart startet als anderer User)
+    # - Bei SIGTERM-Fehler blieb killed=[] → kein SIGKILL-Nachlegen → alte Instanz lief weiter → RC=7
+    # - SIGKILL wird vom Kernel direkt ausgeführt, OS sendet sofort TCP-RST an MQTT-Broker
+    # - PID-basierter _MQTT_CLIENT_ID stellt zusätzlich sicher: auch wenn eine alte Instanz
+    #   überlebt, hat sie eine andere Client-ID → kein Broker-Kick der neuen Instanz möglich
     try:
         result = subprocess.run(
             ['pgrep', '-f', 'unwetter4lox_daemon.py'],
@@ -1649,29 +1702,24 @@ def run():
         )
         killed = []
         for pid_str in result.stdout.strip().split():
-            other = int(pid_str)
-            if other != my_pid:
-                log.warning(f'Alte Instanz PID {other} gefunden – SIGTERM')
+            try: other = int(pid_str)
+            except ValueError: continue
+            if other == my_pid: continue
+            log.warning(f'Alte Instanz PID {other} – SIGKILL')
+            try:
+                os.kill(other, signal.SIGKILL)
+                killed.append(other)
+            except ProcessLookupError:
+                pass  # Bereits beendet
+            except PermissionError:
+                log.warning(f'SIGKILL PID {other} verweigert (anderer User) – SIGTERM Fallback')
                 try: os.kill(other, signal.SIGTERM); killed.append(other)
                 except: pass
         if killed:
-            time.sleep(7)   # Alte Instanz braucht Zeit für disconnect()+loop_stop()
-            # Prüfen ob noch lebt → SIGKILL
-            for other in killed:
-                try:
-                    os.kill(other, 0)  # Existenz-Check
-                    log.warning(f'Alte Instanz PID {other} noch aktiv – SIGKILL')
-                    os.kill(other, signal.SIGKILL)
-                except OSError: pass  # Bereits beendet
-            time.sleep(3)   # Nach SIGKILL: OS + Broker brauchen Zeit für Session-Release
-        else:
-            # Kein alter Prozess gefunden – wurde bereits von daemon.sh stop beendet.
-            # Trotzdem länger warten als paho's min_reconnect_delay (5s):
-            # Falls die alte Instanz kurz vor ihrem Tod noch einen Reconnect gesendet hat,
-            # hat der Broker diese Verbindung jetzt – der Ghost-Connect muss abgebaut sein
-            # bevor wir uns selbst verbinden (sonst: sofortiger RC=7).
-            time.sleep(8)
-    except Exception: pass
+            time.sleep(5)   # OS-Zeit für TCP-RST-Propagation nach SIGKILL
+    except Exception as e:
+        log.warning(f'pgrep fehlgeschlagen: {e}')
+        time.sleep(8)   # Fallback: warten falls pgrep nicht verfügbar
 
     log.info(f'Unwetter4Lox v{DAEMON_VERSION} gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
     log.info(f'Standort: LAT={LAT:.6f} LON={LON:.6f}')
@@ -1679,9 +1727,6 @@ def run():
     _aktiv_str = ', '.join(_typ_namen[t] for t in sorted(ZAMG_AKTIVE_TYPEN) if t in _typ_namen)
     _inaktiv   = [_typ_namen[t] for t in sorted(_typ_namen) if t not in ZAMG_AKTIVE_TYPEN]
     log.info(f'ZAMG Warntypen aktiv: {_aktiv_str}' + (f' | ignoriert: {", ".join(_inaktiv)}' if _inaktiv else ''))
-    try:
-        with open(PID_FILE, 'w') as f: f.write(str(my_pid))
-    except: pass
 
     # TAWES-Cache beim Start löschen – frische Stationsdaten erzwingen
     if os.path.exists(TAWES_CACHE_FILE):

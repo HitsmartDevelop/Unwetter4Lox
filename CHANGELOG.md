@@ -5,6 +5,19 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.61] – 2026-07-02
+
+### Behoben
+- **KRITISCH: RC=7-Loop nach LoxBerry-Restart – definitiv behoben**: Drei zusammenwirkende Ursachen wurden beseitigt: (1) `os.kill(PID, SIGTERM)` konnte mit `PermissionError` fehlschlagen wenn LoxBerry den Daemon unter einem anderen User startete – `killed=[]` blieb leer, kein SIGKILL wurde je ausgeführt, die alte Instanz lief weiter. (2) `mqtt_connect()` Hard-Reset-Pfad hatte denselben `loop_stop-vor-disconnect`-Bug wie der bereits in v0.9.60 behobene `_on_signal()`-Pfad – möglich weiterer Ghost-Reconnect. (3) `except OSError` im SIGKILL-Check maskierte `PermissionError` (Prozess existiert, Signal verweigert).
+- **PID-basierte MQTT Client-ID**: `_MQTT_CLIENT_ID` enthält nun die PID des laufenden Prozesses (`u4l-hostname-PID`). Damit sind zwei Daemon-Instanzen bei MQTT niemals mit gleicher Client-ID verbunden – selbst wenn eine alte Instanz den Shutdown verpasst hat, kann sie die neue nicht mehr kicken. Dies beseitigt RC=7 strukturell, nicht nur als Workaround.
+- **Exklusiver Instanz-Lock (`fcntl.flock`)**: Beim Start wird `daemon.lock` exklusiv gesperrt. Zweite Instanz (z.B. Cron + LoxBerry-Restart gleichzeitig) wartet max. 12s, dann SIGKILL + Neuversuch. Lock wird in `_on_signal()` freigegeben. Verhindert Race-Condition bei parallelem Doppelstart.
+- **PID-Datei früh schreiben**: PID-Datei wird jetzt am Anfang von `run()` geschrieben (vor dem pgrep-Kill-Block), statt erst nach dem Log-Output. Schließt Watchdog-Race-Window: Cron-Watchdog sah fehlende PID-Datei und startete zweite Instanz, bevor die erste ihre PID-Datei anlegen konnte.
+- **SIGKILL statt SIGTERM im Startup-Kill-Block**: Ersetzte die fehleranfällige SIGTERM-dann-SIGKILL-Logik durch direktes SIGKILL. `PermissionError` (anderer User) wird explizit abgefangen und auf SIGTERM-Fallback umgeleitet – beide Pfade werden in `killed[]` getrackt. `ProcessLookupError` (bereits beendet) wird korrekt ignoriert.
+- **`mqtt_connect()` Hard-Reset: `disconnect()` vor `loop_stop()`**: Identischer Ghost-Reconnect-Bug wie v0.9.60-Fix in `_on_signal()` – nun auch im Hard-Reset-Pfad behoben.
+- **`_mqtt_reconnect_count` zählte saubere Disconnects**: `_on_disconnect()` inkrementierte den Zähler auch bei `rc=0` (sauber getrennt via `disconnect()`). Fix: Increment nur noch bei `rc != 0`.
+
+---
+
 ## [0.9.60] – 2026-07-02
 
 ### Behoben
