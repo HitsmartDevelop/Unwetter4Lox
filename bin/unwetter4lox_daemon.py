@@ -1,5 +1,5 @@
 """Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
-DAEMON_VERSION = '0.9.62'
+DAEMON_VERSION = '0.9.63'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
 try: import fcntl  # Exklusiv-Lock – nur auf Linux/LoxBerry verfügbar
 except ImportError: fcntl = None
@@ -490,11 +490,15 @@ def mqtt_connect():
         c.on_disconnect = _on_disconnect
         # Paho Auto-Reconnect: nach Disconnect wartet paho 5–60s und reconnectet selbst.
         # Kein manueller Reconnect im Haupt-Loop nötig – das verhindert Client-ID-Konflikte.
-        c.reconnect_delay_set(min_delay=5, max_delay=60)
+        # Reconnect-Backoff: 30s→60s→120s→…→300s – verhindert Reconnect-Sturm bei
+        # kurzem Broker-Ausfall wenn mehrere Plugins gleichzeitig reconnecten.
+        c.reconnect_delay_set(min_delay=30, max_delay=300)
         lwt_topic = f'{TOPIC_PREFIX}/status'
         c.will_set(lwt_topic, L['status_err'].format(v='Offline (LWT)'), qos=1, retain=True)
         if MQTT_USER: c.username_pw_set(MQTT_USER, MQTT_PASS)
-        c.connect(MQTT_BROKER, MQTT_PORT, keepalive=60)
+        # keepalive=120: PINGREQ alle 120s statt 60s – weniger Traffic, zombie TCP
+        # wird trotzdem in max. 180s erkannt (1.5× keepalive) → paho reconnectet dann automatisch.
+        c.connect(MQTT_BROKER, MQTT_PORT, keepalive=120)
         mqtt_client = c
         c.loop_start()
         connected = _mqtt_connected.wait(timeout=15)
@@ -1644,8 +1648,10 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
         'tawes': tawes_st,
     })
 
-# Watchdog: Hard Reset wenn seit 30min kein erfolgreiches Publish (Zombie-TCP-Erkennung)
-MQTT_WATCHDOG_TIMEOUT = 1800
+# Fallback-Watchdog: Hard Reset wenn seit sehr langer Zeit kein Publish geklappt hat.
+# Normalfall: paho erkennt zombie TCP via keepalive (180s) und reconnectet automatisch.
+# Dieser Watchdog ist nur letzter Ausweg für sehr defekte TCP-Stacks.
+MQTT_WATCHDOG_TIMEOUT = 3600
 
 def run():
     # Instanz-Exklusiv-Lock: verhindert Doppelstart auch bei Race-Conditions.
@@ -1795,7 +1801,10 @@ def run():
                 elapsed_disco = now - _disconnect_since if _disconnect_since > 0 else 0
                 log.info(f'MQTT: Warte auf Verbindung (seit {elapsed_disco:.0f}s getrennt, '
                          f'RC=7-Serie seit {total_disco:.0f}s, Reconnects: {_mqtt_reconnect_count})')
-                if elapsed_disco > 300 and (now - _last_hard_reset) > 300:
+                # Hard-Reset erst nach 600s Disconnect UND Cooldown 900s:
+                # paho versucht selbst mit Backoff 30→300s zu reconnecten – wir greifen
+                # nur ein wenn paho sich in einem Zombie-Zustand befindet (sehr selten).
+                if elapsed_disco > 600 and (now - _last_hard_reset) > 900:
                     log.warning(f'MQTT: {elapsed_disco/60:.1f}min getrennt – Hard Reset')
                     _last_hard_reset = now
                     mqtt_connect()
@@ -1810,10 +1819,12 @@ def run():
                     _first_disco_time = 0.0
                 elif (_last_successful_publish > 0 and
                       (now - _last_successful_publish) > MQTT_WATCHDOG_TIMEOUT and
-                      (now - _last_hard_reset) > 300):
+                      (now - _last_hard_reset) > 900):
+                    # Zombie-TCP-Fallback: keepalive=120s erkennt toten TCP in max. 180s und
+                    # triggert automatischen paho-Reconnect. Dieser Zweig ist nur letzter Ausweg.
                     log.warning(
                         f'MQTT-Watchdog: Kein Publish seit {(now-_last_successful_publish)/60:.0f}min '
-                        f'– Hard Reset (Reconnects gesamt: {_mqtt_reconnect_count})'
+                        f'obwohl verbunden – Hard Reset (Reconnects gesamt: {_mqtt_reconnect_count})'
                     )
                     _last_hard_reset = now
                     mqtt_connect()
