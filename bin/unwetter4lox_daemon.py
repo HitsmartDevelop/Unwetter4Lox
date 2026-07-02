@@ -1,5 +1,5 @@
 """Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
-DAEMON_VERSION = '0.9.61'
+DAEMON_VERSION = '0.9.62'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
 try: import fcntl  # Exklusiv-Lock – nur auf Linux/LoxBerry verfügbar
 except ImportError: fcntl = None
@@ -1669,18 +1669,36 @@ def run():
                 except (IOError, OSError):
                     time.sleep(1)
             if not got_lock:
-                log.warning('Lock-Timeout – töte alle alten Instanzen mit SIGKILL')
+                log.warning('Lock-Timeout – töte alle alten Instanzen')
                 try:
                     r = subprocess.run(['pgrep', '-f', 'unwetter4lox_daemon.py'], capture_output=True, text=True)
                     for pid_str in r.stdout.strip().split():
                         try:
                             other = int(pid_str)
-                            if other != my_pid: os.kill(other, signal.SIGKILL)
-                        except: pass
+                            if other == my_pid: continue
+                            try:
+                                os.kill(other, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                            except PermissionError:
+                                # Prozess gehört anderem User (z.B. root wenn Web-UI gestartet hat)
+                                log.warning(f'Lock-Timeout: SIGKILL PID {other} verweigert – SIGTERM Fallback')
+                                try: os.kill(other, signal.SIGTERM)
+                                except: pass
+                        except ValueError: pass
                 except: pass
-                time.sleep(3)
-                try: fcntl.flock(_lock_fd, fcntl.LOCK_EX)  # Blockierend – sollte jetzt klappen
-                except: pass
+                # Timed wait statt blockierendem flock – verhindert ewigen Hang wenn Kill fehlschlug
+                dl2 = time.time() + 15
+                got_lock2 = False
+                while time.time() < dl2:
+                    try:
+                        fcntl.flock(_lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        got_lock2 = True
+                        break
+                    except (IOError, OSError):
+                        time.sleep(1)
+                if not got_lock2:
+                    log.warning('Lock nach Kill-Timeout nicht freigegeben – starte trotzdem weiter')
 
     # PID-Datei früh schreiben: schließt Watchdog-Race-Window.
     # Ohne frühes Schreiben könnte der Watchdog (1-59/5 cron) uns als abgestürzt

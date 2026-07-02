@@ -55,7 +55,14 @@ case "$1" in
         mkdir -p "${LOGDIR}"
         chown loxberry:loxberry "${LOGDIR}" 2>/dev/null || true
         rm -f "$PIDFILE"
-        nohup $PYTHON "$DAEMON" > /dev/null 2>&1 &
+        # Python immer als loxberry-User starten, auch wenn Daemon-Script via sudo als root läuft
+        # (Web-UI ruft sudo daemon start auf → root → sonst läuft Python als root → SIGKILL-Fehler
+        # wenn Cron/Watchdog als loxberry versucht ihn zu beenden)
+        if [ "$(id -u)" -eq 0 ] && command -v runuser >/dev/null 2>&1; then
+            runuser -u loxberry -- nohup $PYTHON "$DAEMON" > /dev/null 2>&1 &
+        else
+            nohup $PYTHON "$DAEMON" > /dev/null 2>&1 &
+        fi
         echo $! > "$PIDFILE"
         echo "Unwetter4Lox gestartet (PID $!)"
         ;;
