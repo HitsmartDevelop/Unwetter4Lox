@@ -1,5 +1,5 @@
 """Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
-DAEMON_VERSION = '0.9.59'
+DAEMON_VERSION = '0.9.60'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
 from logging.handlers import RotatingFileHandler
 from datetime import datetime, timezone, timedelta
@@ -111,14 +111,17 @@ def _on_signal(signum, frame):
     try:
         publish('status', L['status_err'].format(v='Gestoppt'), retain=True)
     except: pass
-    # Paho-Background-Thread explizit stoppen BEVOR der Prozess endet.
-    # Ohne loop_stop() läuft der Thread nach sys.exit() noch kurz weiter,
-    # reconnectet zum Broker und kickt die neue Instanz (→ RC=7-Loop).
+    # KRITISCHE REIHENFOLGE: disconnect() ZUERST, dann loop_stop()!
+    # disconnect() setzt paho-internen State auf 'disconnecting' → Thread versucht
+    # keinen Reconnect mehr. Danach blockiert loop_stop() sauber bis der Thread endet.
+    # Falsche Reihenfolge (loop_stop zuerst) führt zu RC=7-Loop: Thread wacht auf,
+    # macht einen Reconnect-Versuch BEVOR er den Stop-Flag prüft → Ghost-Reconnect
+    # kickt die neue Daemon-Instanz.
     global mqtt_client
     if mqtt_client:
-        try: mqtt_client.loop_stop()
+        try: mqtt_client.disconnect()   # zuerst: verhindert Reconnect-Versuch im Thread
         except: pass
-        try: mqtt_client.disconnect()
+        try: mqtt_client.loop_stop()    # dann: wartet bis Thread sauber beendet
         except: pass
     if os.path.exists(PID_FILE):
         try: os.remove(PID_FILE)
@@ -404,6 +407,7 @@ _prev_notif_tawes         = ''    # Inhalts-Gate: letzter publizierter notificat
 _prev_notif_inca          = ''    # Inhalts-Gate: letzter publizierter notification/inca Text
 _prev_alarm_gesamt        = -1    # Level-Gate: letztes publiziertes Alarm-Level (−1 = noch nie publiziert)
 _prev_zusammenfassung     = ''    # Level-Gate: letzter publizierter alarm/zusammenfassung Text
+_last_mqtt_error_text     = ''    # Letzter MQTT-Disconnect-Grund (für status/mqtt_fehler Topic)
 
 # RC-Code Bedeutungen (MQTT 3.1.1 CONNACK + paho-interne Disconnect-Codes)
 _MQTT_RC = {
@@ -434,7 +438,7 @@ def _on_connect(c, u, f, rc):
         log.error(f'MQTT: Verbindung fehlgeschlagen – {reason} (RC={rc}) | Broker={MQTT_BROKER}:{MQTT_PORT}')
 
 def _on_disconnect(c, u, rc):
-    global _mqtt_reconnect_count, _disconnect_since, _first_disco_time
+    global _mqtt_reconnect_count, _disconnect_since, _first_disco_time, _last_mqtt_error_text
     _mqtt_connected.clear()
     _mqtt_reconnect_count += 1
     if _disconnect_since == 0.0:
@@ -442,9 +446,11 @@ def _on_disconnect(c, u, rc):
     if _first_disco_time == 0.0:
         _first_disco_time = time.time()   # Startzeitpunkt der aktuellen Disconnect-Serie
     if rc == 0:
+        _last_mqtt_error_text = ''
         log.info(f'MQTT: Verbindung sauber getrennt (Reconnect #{_mqtt_reconnect_count})')
     else:
         reason = _MQTT_RC.get(rc, f'unbekannt RC={rc}')
+        _last_mqtt_error_text = f'RC={rc}: {reason}'
         log.warning(f'MQTT: Getrennt RC={rc} ({reason}) | Reconnect #{_mqtt_reconnect_count}')
 
 def mqtt_connect():
@@ -1448,7 +1454,7 @@ def save_state(data):
         log.warning(f'save_state Fehler (State-Datei nicht aktualisiert): {e}')
 
 def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=None):
-    global _prev_notif_alle, _prev_notif_alle_ts, _prev_notif_tawes, _prev_notif_inca, _prev_alarm_gesamt, _prev_zusammenfassung
+    global _prev_notif_alle, _prev_notif_alle_ts, _prev_notif_tawes, _prev_notif_inca, _prev_alarm_gesamt, _prev_zusammenfassung, _last_mqtt_error_text
     now = datetime.now().astimezone(); ts_iso = now.strftime('%d.%m.%Y %H:%M:%S'); ts_epoch = int(now.timestamp())
     publish('letzter_abruf_datum',  ts_iso); publish('letzter_abruf_epoch', ts_epoch); publish('status/last_seen', ts_epoch)
     publish('status', L['status_ok'] if status_msg == 'OK' else L['status_err'].format(v=status_msg), retain=True)
@@ -1459,6 +1465,7 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
     publish('status/inca_ok',         inca_ok)
     publish('status/tawes_ok',        tawes_ok)
     publish('status/mqtt_reconnects', _mqtt_reconnect_count)
+    publish('status/mqtt_fehler',     _last_mqtt_error_text)   # leer = OK, sonst letzter Disconnect-Grund
     # Fehlertext für Loxone Push-Notifications (leer = alles OK)
     fehler_teile = []
     if not zamg_ok:  fehler_teile.append('ZAMG: API-Fehler')
@@ -1648,7 +1655,7 @@ def run():
                 try: os.kill(other, signal.SIGTERM); killed.append(other)
                 except: pass
         if killed:
-            time.sleep(5)   # Alte Instanz braucht Zeit für loop_stop()+disconnect()
+            time.sleep(7)   # Alte Instanz braucht Zeit für disconnect()+loop_stop()
             # Prüfen ob noch lebt → SIGKILL
             for other in killed:
                 try:
@@ -1658,10 +1665,12 @@ def run():
                 except OSError: pass  # Bereits beendet
             time.sleep(3)   # Nach SIGKILL: OS + Broker brauchen Zeit für Session-Release
         else:
-            # Kein eigener Prozess gefunden (z.B. via daemon.sh stop bereits gestoppt),
-            # aber der Broker könnte die alte MQTT-Session noch halten (keepalive).
-            # Kurze Pause verhindert sofortigen RC=7 beim neuen Connect.
-            time.sleep(2)
+            # Kein alter Prozess gefunden – wurde bereits von daemon.sh stop beendet.
+            # Trotzdem länger warten als paho's min_reconnect_delay (5s):
+            # Falls die alte Instanz kurz vor ihrem Tod noch einen Reconnect gesendet hat,
+            # hat der Broker diese Verbindung jetzt – der Ghost-Connect muss abgebaut sein
+            # bevor wir uns selbst verbinden (sonst: sofortiger RC=7).
+            time.sleep(8)
     except Exception: pass
 
     log.info(f'Unwetter4Lox v{DAEMON_VERSION} gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')

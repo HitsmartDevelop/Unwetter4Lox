@@ -5,6 +5,20 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.60] – 2026-07-02
+
+### Behoben
+- **KRITISCH: RC=7-Loop nach 03:00-Tagesrestart – Root Cause behoben**: `_on_signal()` rief `loop_stop()` VOR `disconnect()` auf. paho's Background-Thread wachte aus dem Reconnect-Sleep auf, machte einen Reconnect-Versuch (Ghost-Connect) und DANN erst prüfte er den Stop-Flag. Dieser Ghost-Connect kickte die neue Instanz (RC=7). Fix: `disconnect()` zuerst – setzt paho-internen State auf `cs_disconnecting`, Thread versucht keinen Reconnect mehr. Danach `loop_stop()` blockiert sauber bis Thread beendet.
+- **Cron-Race zwischen 03:00-Restart und `*/5`-Watchdog**: Beide Cron-Einträge feuerten exakt um 03:00 gleichzeitig. Wenn der Watchdog bei laufendem Restart eine tote PID sah, konnte er eine zweite Instanz starten. Fix: Watchdog auf `1-59/5` (feuert bei Minute 1, 6, 11…56, NIE bei Minute 0). 03:00-Cron nun `stop; sleep 10; start` statt `restart` für garantierten Abstand > paho-Reconnect-Minimum.
+- **Stop-Wartezeit zu kurz**: `_stop_all()` im daemon-Script wartete nur 1 Sekunde nach SIGTERM bevor SIGKILL. Python-Handler mit `disconnect()+loop_stop()` brauchte länger. Fix: `sleep 5` nach SIGTERM, `sleep 2` nach pkill.
+- **Startup-Wait zu kurz**: Python-Daemon wartete nur 2 Sekunden wenn kein alter Prozess gefunden wurde. Paho-Reconnect-Minimum ist 5 Sekunden – ein Ghost-Connect konnte in dieser Zeit noch aktiv sein. Fix: `sleep 8` (> paho min_delay=5s).
+- **Startup-Wait zu kurz (pgrep-Pfad)**: Wartezeit nach SIGKILL von 3s auf 7s erhöht.
+
+### Neu
+- **`status/mqtt_fehler` MQTT-Topic**: Publiziert den Grund des letzten MQTT-Disconnects als Klartext (z.B. `RC=7: Verbindung unterbrochen – andere Instanz mit gleicher Client-ID?`). Leer wenn verbunden. Loxone kann diesen Topic für Diagnose-Notifications nutzen.
+
+---
+
 ## [0.9.59] – 2026-07-01
 
 ### Behoben

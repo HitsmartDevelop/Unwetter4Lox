@@ -17,8 +17,8 @@ _stop_all() {
     if [ -f "$PIDFILE" ]; then
         PID=$(cat "$PIDFILE")
         if kill -0 "$PID" 2>/dev/null; then
-            kill "$PID" 2>/dev/null
-            sleep 1
+            kill "$PID" 2>/dev/null       # SIGTERM: Python-Handler disconnect()+loop_stop() läuft
+            sleep 5                        # warten: paho-Thread braucht Zeit zum sauberen Beenden
             # Notfall-SIGKILL wenn Prozess noch läuft
             kill -0 "$PID" 2>/dev/null && kill -9 "$PID" 2>/dev/null || true
         fi
@@ -26,7 +26,7 @@ _stop_all() {
     fi
     # Immer auch nach weiteren Instanzen suchen (verhindert Zombie-Prozesse nach fehlerhaftem Stop)
     pkill -f "unwetter4lox_daemon.py" 2>/dev/null || true
-    sleep 1
+    sleep 2   # OS-Zeit für TCP-RST-Propagation zum Broker nach SIGKILL
 }
 
 case "$1" in
