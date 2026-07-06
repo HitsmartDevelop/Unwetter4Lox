@@ -1,5 +1,5 @@
 """Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
-DAEMON_VERSION = '0.9.65'
+DAEMON_VERSION = '0.9.66'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
 try: import fcntl  # Exklusiv-Lock – nur auf Linux/LoxBerry verfügbar
 except ImportError: fcntl = None
@@ -418,7 +418,9 @@ _last_hard_reset          = 0.0   # Cooldown-Schutz: verhindert mqtt_connect()-D
 _prev_notif_alle          = ''    # Inhalts-Gate: letzter publizierter notification/alle Text
 _prev_notif_alle_ts       = 0.0   # Zeitstempel der letzten notification/alle Veröffentlichung (Heartbeat)
 _prev_notif_tawes         = ''    # Inhalts-Gate: letzter publizierter notification/tawes Text
+_prev_notif_tawes_ts      = 0.0   # Zeitstempel der letzten notification/tawes-Veröffentlichung
 _prev_notif_inca          = ''    # Inhalts-Gate: letzter publizierter notification/inca Text
+_prev_notif_inca_ts       = 0.0   # Zeitstempel der letzten notification/inca-Veröffentlichung
 _prev_alarm_gesamt        = -1    # Level-Gate: letztes publiziertes Alarm-Level (−1 = noch nie publiziert)
 _prev_zusammenfassung     = ''    # Level-Gate: letzter publizierter alarm/zusammenfassung Text
 _last_mqtt_error_text     = ''    # Letzter MQTT-Disconnect-Grund (für status/mqtt_fehler Topic)
@@ -1105,7 +1107,10 @@ def _fx_al(fx):   return 0 if fx < BOEN_ALARM  else (3 if fx >= 3*BOEN_ALARM  el
 # Alarm-Berechnungen bleiben unverändert – nur Anzeige-Text wird gröber gerundet.
 def _nkm(v):  return int(round(float(v or 0) / 10) * 10)  # Wind auf 10 km/h: 41→40, 45→50
 def _nmm(v):  return int(round(float(v or 0) / 10) * 10)  # Regen auf 10 mm/h: 14→10, 15→20
-def _neta(v): return max(5, int(round(float(v or 0) / 5) * 5))   # ETA auf 5 Min: 47→45, 48→50
+def _neta(v):  # ETA-Rundung: fein bei < 60 Min (5-Min), grob bei ≥ 60 Min (15-Min) – dämpft Stationswechsel-Artefakte
+    v = float(v or 0)
+    if v < 60: return max(5, int(round(v / 5) * 5))
+    return int(round(v / 15) * 15) or 15
 
 def build_alarm(zamg, inca, tawes, prev_alarm, trend=None):
     """Multi-Source Alarm-Fusion mit Konfidenz-Scoring und Trend-Eskalation.
@@ -1476,7 +1481,7 @@ def save_state(data):
         log.warning(f'save_state Fehler (State-Datei nicht aktualisiert): {e}')
 
 def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=None):
-    global _prev_notif_alle, _prev_notif_alle_ts, _prev_notif_tawes, _prev_notif_inca, _prev_alarm_gesamt, _prev_zusammenfassung, _last_mqtt_error_text
+    global _prev_notif_alle, _prev_notif_alle_ts, _prev_notif_tawes, _prev_notif_tawes_ts, _prev_notif_inca, _prev_notif_inca_ts, _prev_alarm_gesamt, _prev_zusammenfassung, _last_mqtt_error_text
     now = datetime.now().astimezone(); ts_iso = now.strftime('%d.%m.%Y %H:%M:%S'); ts_epoch = int(now.timestamp())
     publish('letzter_abruf_datum',  ts_iso); publish('letzter_abruf_epoch', ts_epoch); publish('status/last_seen', ts_epoch)
     publish('status', L['status_ok'] if status_msg == 'OK' else L['status_err'].format(v=status_msg), retain=True)
@@ -1608,13 +1613,26 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
         _prev_notif_alle    = notif_alle
         _prev_notif_alle_ts = _now
 
-    # notification/tawes + notification/inca: Inhalts-Gate (Level-Change irrelevant)
+    # notification/tawes + notification/inca: Inhalts-Gate + 30-Min-Mindestabstand bei gleichem Level.
+    # Verhindert Notification-Spam durch ETA-Drift oder Stationswechsel-Artefakte.
+    # Ausnahmen: sofort publishen bei Level-Wechsel ODER leerem Text (Entwarnung/Löschen).
+    _DETAIL_MIN = 1800  # 30 Minuten
+    _tawes_ok = _level_changed or not nt_tawes or (_now - _prev_notif_tawes_ts) > _DETAIL_MIN
     if nt_tawes != _prev_notif_tawes:
-        publish('notification/tawes', nt_tawes or '')
-        _prev_notif_tawes = nt_tawes
+        if _tawes_ok:
+            publish('notification/tawes', nt_tawes or '')
+            _prev_notif_tawes    = nt_tawes
+            _prev_notif_tawes_ts = _now
+        else:
+            log.debug(f'[Notification/TAWES] Throttled (< 30 Min bei Level {a_ges}) | {nt_tawes[:80] if nt_tawes else "leer"}')
+    _inca_ok = _level_changed or not nt_inca or (_now - _prev_notif_inca_ts) > _DETAIL_MIN
     if nt_inca != _prev_notif_inca:
-        publish('notification/inca', nt_inca or '')
-        _prev_notif_inca = nt_inca
+        if _inca_ok:
+            publish('notification/inca', nt_inca or '')
+            _prev_notif_inca    = nt_inca
+            _prev_notif_inca_ts = _now
+        else:
+            log.debug(f'[Notification/INCA] Throttled (< 30 Min bei Level {a_ges}) | {nt_inca[:80] if nt_inca else "leer"}')
 
     # INCA: Felder heißen direkt fx_jetzt/ff_jetzt/rr_jetzt/pt_jetzt – keine Aliases nötig
     inca_st = {k: v for k, v in (inca or {}).items() if k != '_api_ok'}

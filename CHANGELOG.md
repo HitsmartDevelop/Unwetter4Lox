@@ -5,6 +5,14 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.66] – 2026-07-06
+
+### Behoben
+- **Notification-Spam bei ETA-Drift / Stationswechsel-Artefakten**: `notification/tawes` und `notification/inca` feuerten bei jedem Zyklus wenn sich die ETA durch Stationswechsel sprunghaft änderte (z.B. Regen-ETA 75 Min → 140 Min innerhalb eines Zyklus). Fix: 30-Minuten-Mindestabstand für Detail-Notifications bei gleichem Alarm-Level. Ausnahmen: sofortiger Publish bei Level-Wechsel oder leerem Text (Entwarnung). Unterdrückte Notifications erscheinen als `[Notification/TAWES] Throttled`-Debugmeldung im Log.
+- **`_neta()`: ETA-Rundung verfeinert**: ETAs unter 60 Minuten bleiben auf 5-Minuten-Schritte (präzise wenn Gefahr nahe), ETAs ab 60 Minuten werden auf 15-Minuten-Schritte gerundet (dämpft Rauschen bei weit entfernten Fronten). Beispiel: 140 Min → 135 Min, 210 Min → 210 Min; bei 75 Min: bleibt 75 Min.
+
+---
+
 ## [0.9.65] – 2026-07-02
 
 ### Behoben
