@@ -1,5 +1,5 @@
 """Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
-DAEMON_VERSION = '0.9.67'
+DAEMON_VERSION = '0.9.68'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
 try: import fcntl  # Exklusiv-Lock – nur auf Linux/LoxBerry verfügbar
 except ImportError: fcntl = None
@@ -1105,8 +1105,8 @@ def _mm_al(mm):   return 0 if mm < REGEN_ALARM else (3 if mm >= 3*REGEN_ALARM el
 def _fx_al(fx):   return 0 if fx < BOEN_ALARM  else (3 if fx >= 3*BOEN_ALARM  else (2 if fx >= 2*BOEN_ALARM  else 1))
 # Notification-Rundung: verhindert Spam durch Mini-Schwankungen (41→42 km/h etc.)
 # Alarm-Berechnungen bleiben unverändert – nur Anzeige-Text wird gröber gerundet.
-def _nkm(v):  return int(round(float(v or 0) / 10) * 10)  # Wind auf 10 km/h: 41→40, 45→50
-def _nmm(v):  return int(round(float(v or 0) / 10) * 10)  # Regen auf 10 mm/h: 14→10, 15→20
+def _nkm(v):  return int(float(v or 0) / 10 + 0.5) * 10  # Wind auf 10 km/h (arithm. Rundung: 45→50, nicht 40!)
+def _nmm(v):  return int(float(v or 0) / 10 + 0.5) * 10  # Regen auf 10 mm/h (arithm. Rundung: 25→30, nicht 20!)
 def _neta(v):  # ETA-Rundung: fein bei < 60 Min (5-Min), grob bei ≥ 60 Min (15-Min) – dämpft Stationswechsel-Artefakte
     v = float(v or 0)
     if v < 60: return max(5, int(round(v / 5) * 5))

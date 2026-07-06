@@ -5,6 +5,13 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.68] – 2026-07-06
+
+### Behoben
+- **Falscher km/h-Wert in Notifications durch Banker's Rounding**: Python's `round(4.5)` ergibt 4 (nicht 5) wegen IEEE-754-konformem "Banker's Rounding" (rundet zur nächsten geraden Zahl). Dadurch zeigte `_nkm(45)` = 40 statt 50, `_nkm(65)` = 60 statt 70 usw. – Messwerte an der Kaskaden-Auslöseschwelle (z.B. 45 km/h bei 90% × 50 km/h) wurden also eine Stufe zu niedrig angezeigt. Nutzer sahen "40 km/h" und dachten, die Schwelle sei nicht erreicht. Fix: `_nkm()` und `_nmm()` verwenden jetzt arithmetische Rundung `int(v/10 + 0.5) * 10` statt `round()`. Betrifft auch `_nmm()`: `_nmm(25)` war 20, ist jetzt korrekt 30.
+
+---
+
 ## [0.9.67] – 2026-07-06
 
 ### Behoben
