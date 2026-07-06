@@ -5,6 +5,13 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.69] – 2026-07-06
+
+### Behoben
+- **Falsch-Positive Wind-Kaskade-Alarme bei sehr weit entfernten Fronten**: Die Kaskaden-Erkennung feuerte bisher unabhängig von der ETA – Alarme mit ETAs von 180–285 Minuten wurden genauso behandelt wie eine in 30 Minuten ankommende Front. In diesem Zeitrahmen ändern sich Wettersysteme grundlegend und ETAs sind meteorologisch bedeutungslos. Fix: **ETA-Gate** – ein Kaskaden-Alarm wird nur ausgelöst wenn die geschätzte Ankunft ≤ 90 Minuten liegt (konfigurierbar via `[TAWES] WIND_KASKADE_MAX_ETA_MIN`, Default 90). ETAs von -1 (unbekannt) werden weiterhin alarmiert (fail-safe). Zusätzlich: **Konsistenz-Gate** – der Alarm erfordert jetzt mindestens 2 aufeinanderfolgende TAWES-Zyklen mit Kaskaden-Erkennung (~20 Minuten), bevor ein Alarm gesetzt wird. Einzel-Detektionen (Messartefakte, kurzfristige Böen einer Passage) werden damit unterdrückt. Die Notification-Ausgabe der Kaskade folgt ebenfalls dem ETA-Gate.
+
+---
+
 ## [0.9.68] – 2026-07-06
 
 ### Behoben

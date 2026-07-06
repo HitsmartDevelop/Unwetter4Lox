@@ -1,5 +1,5 @@
 """Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
-DAEMON_VERSION = '0.9.68'
+DAEMON_VERSION = '0.9.69'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
 try: import fcntl  # Exklusiv-Lock – nur auf Linux/LoxBerry verfügbar
 except ImportError: fcntl = None
@@ -192,6 +192,8 @@ TAWES_REGEN_LOKAL_KM     = max(5.0, min(100.0, float(get_cfg('TAWES', 'REGEN_LOK
 # Upstream-Kegel: Halbwinkel in Grad (45° = 90° Gesamtkegel; war 70° = zu breit)
 TAWES_UPSTREAM_WINKEL    = max(20, min(90, int(get_cfg('TAWES', 'UPSTREAM_WINKEL_GRAD', '45'))))
 TAWES_KASKADE_PCT        = max(30, min(100, int(get_cfg('TAWES', 'WIND_KASKADE_SCHWELLE_PCT', '70'))))
+# ETA-Gate: Kaskade-Alarm nur wenn Sturmfront ≤ X Minuten entfernt (Default 90 Min)
+KASKADE_ALARM_MAX_ETA    = max(30, min(360, int(get_cfg('TAWES', 'WIND_KASKADE_MAX_ETA_MIN', '90'))))
 # Welche ZAMG-Warntypen sollen berücksichtigt werden (kommagetrennte Typ-IDs oder Namen)
 # Standard: alle außer Hitze (6) und Kälte (7)
 _ZAMG_TYPEN_RAW = get_cfg('ZAMG', 'AKTIVE_TYPEN', '1,2,3,4,5,8')
@@ -425,6 +427,7 @@ _prev_alarm_gesamt        = -1    # Level-Gate: letztes publiziertes Alarm-Level
 _prev_zusammenfassung     = ''    # Level-Gate: letzter publizierter alarm/zusammenfassung Text
 _last_mqtt_error_text     = ''    # Letzter MQTT-Disconnect-Grund (für status/mqtt_fehler Topic)
 _lock_fd                  = None  # Exklusiv-Lock File-Descriptor (fcntl.flock)
+_kaskade_konsistenz       = 0     # Aufeinanderfolgende Zyklen mit Kaskaden-Erkennung (ETA-Konsistenz-Gate)
 
 # RC-Code Bedeutungen (MQTT 3.1.1 CONNACK + paho-interne Disconnect-Codes)
 _MQTT_RC = {
@@ -1209,7 +1212,20 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None):
     if t.get('sturm_upstream', 0):
         tw = _fx_al(w_up) if iw_raw else min(1, _fx_al(w_up))
         if tw: a_w = max(a_w, tw); wq = wq if wq != '–' else f'TAWES_STURM ({w_up}km/h)'
-    if t.get('wind_kaskade', 0) and a_w == 0: a_w = 1; wq = 'TAWES_KASKADE'
+    global _kaskade_konsistenz
+    if t.get('wind_kaskade', 0):
+        _kaskade_konsistenz += 1
+        _keta = t.get('wind_kaskade_eta_min', -1)
+        _eta_ok = (_keta < 0 or _keta <= KASKADE_ALARM_MAX_ETA)
+        if a_w == 0 and _eta_ok and _kaskade_konsistenz >= 2:
+            a_w = 1; wq = 'TAWES_KASKADE'
+        elif a_w == 0:
+            if not _eta_ok:
+                log.debug(f'[Alarm] Kaskade: ETA {_keta} Min > {KASKADE_ALARM_MAX_ETA} Min – Alarm unterdrückt')
+            else:
+                log.debug(f'[Alarm] Kaskade: Zyklus {_kaskade_konsistenz}/2 – warte auf Bestätigung')
+    else:
+        _kaskade_konsistenz = 0
     conf_w = min(100, conf_w + trend_bonus)
 
     # === GEWITTER / HAGEL / SCHNEE ===
@@ -1437,9 +1453,10 @@ def _notification_tawes(t, alarm=None):
         parts.append(f'💨 Sturmböen aus {wr} in der Umgebung – {_nkm(w_up)} km/h ({n_up} Stationen)')
     elif t.get('wind_kaskade'):
         keta = t.get('wind_kaskade_eta_min', -1)
-        s = f'💨 Sturmfront aus {wr} nähert sich'
-        if keta > 0: s += f' – Ankunft in ~{_neta(keta)} Minuten'
-        parts.append(s)
+        if keta < 0 or keta <= KASKADE_ALARM_MAX_ETA:
+            s = f'💨 Sturmfront aus {wr} nähert sich'
+            if keta > 0: s += f' – Ankunft in ~{_neta(keta)} Minuten'
+            parts.append(s)
     elif w_up >= BOEN_ALARM * 0.75 and n_up > 0:
         parts.append(f'💨 Wind aus {wr} nimmt zu – {_nkm(w_up)} km/h gemessen, nähert sich der Alarmschwelle ({_nkm(BOEN_ALARM)} km/h)')
     # Regen
@@ -1772,7 +1789,7 @@ def run():
         log.warning(f'pgrep fehlgeschlagen: {e}')
         time.sleep(8)   # Fallback: warten falls pgrep nicht verfügbar
 
-    log.info(f'Unwetter4Lox v{DAEMON_VERSION} gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}%')
+    log.info(f'Unwetter4Lox v{DAEMON_VERSION} gestartet | ZAMG={ZAMG_INTERVAL}s INCA={INCA_INTERVAL}s TAWES={TAWES_INTERVAL}s Loop={INTERVAL}s | Broker={MQTT_BROKER}:{MQTT_PORT} | MQTT-ID={_MQTT_CLIENT_ID} | Upstream=±{TAWES_UPSTREAM_WINKEL}° | Kaskade={TAWES_KASKADE_PCT}% | KaskadeMaxETA={KASKADE_ALARM_MAX_ETA}Min')
     log.info(f'Standort: LAT={LAT:.6f} LON={LON:.6f}')
     _typ_namen = {1:'wind',2:'regen',3:'schnee',4:'glatteis',5:'gewitter',6:'hitze',7:'kaelte',8:'hagel'}
     _aktiv_str = ', '.join(_typ_namen[t] for t in sorted(ZAMG_AKTIVE_TYPEN) if t in _typ_namen)
