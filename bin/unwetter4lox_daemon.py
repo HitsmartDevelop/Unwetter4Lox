@@ -1,5 +1,5 @@
 """Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
-DAEMON_VERSION = '0.9.66'
+DAEMON_VERSION = '0.9.67'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
 try: import fcntl  # Exklusiv-Lock – nur auf Linux/LoxBerry verfügbar
 except ImportError: fcntl = None
@@ -1601,15 +1601,17 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
     _prev_zusammenfassung = _zusf_aktuell
     _prev_alarm_gesamt    = a_ges
 
-    # notification/alle: Inhalts-Gate + 30-Min-Heartbeat
-    # Dank _nkm/_nmm/_neta-Rundung (10 km/h, 10 mm/h, 5 min) kein Spam bei kleinen Schwankungen
+    # notification/alle: Level-Wechsel → sofort; sonst 30-Min-Heartbeat
+    # Textänderungen bei GLEICHEM Level (ETA-Drift, Richtungswechsel W→WNW) feuern NICHT –
+    # das verhindert Spam bei instabilen Kaskaden-ETAs oder Stationswechsel-Artefakten.
+    # Der Heartbeat liefert alle 30 Min den aktuellen Status (inkl. aktueller ETA).
     _heartbeat = (_now - _prev_notif_alle_ts) > 1800
-    if notif_alle != _prev_notif_alle or _heartbeat:
+    if _level_changed or _heartbeat:
         publish('notification/alle', notif_alle)
-        if notif_alle != _prev_notif_alle:
-            log.info(f'[Notification] Text geändert | {notif_alle}')
+        if _level_changed:
+            log.info(f'[Notification] Level-Wechsel | {notif_alle}')
         else:
-            log.debug(f'[Notification] Heartbeat (Inhalt unverändert) | {notif_alle}')
+            log.debug(f'[Notification] Heartbeat | {notif_alle}')
         _prev_notif_alle    = notif_alle
         _prev_notif_alle_ts = _now
 

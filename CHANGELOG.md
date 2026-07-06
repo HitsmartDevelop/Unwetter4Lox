@@ -5,6 +5,13 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.67] – 2026-07-06
+
+### Behoben
+- **KRITISCH: `notification/alle` feuerte bei jeder Textänderung – auch bei ETA-Drift und Windrichtungswechsel (W→WNW) innerhalb desselben Alarm-Levels**: Ursache: der Inhalts-Gate-Trigger `notif_alle != _prev_notif_alle` löste immer aus, egal ob sich der Alarm-Level geändert hatte. Dadurch kamen bei instabilen Kaskaden-ETAs (z.B. Sprung 30→285 Min) oder kleinen Richtungsänderungen sofort neue Notifications. Fix: `notification/alle` feuert jetzt nur noch bei **Level-Wechsel** (0→1, 1→2, 1→0 Entwarnung usw.) ODER **30-Min-Heartbeat** (aktueller Status für "Alarm noch aktiv"). Textänderungen ohne Level-Wechsel werden vollständig unterdrückt. Der Heartbeat liefert alle 30 Min den jeweils aktuellen Stand inkl. ETA.
+
+---
+
 ## [0.9.66] – 2026-07-06
 
 ### Behoben
