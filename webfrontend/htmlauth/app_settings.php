@@ -83,6 +83,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $c .= 'REGEN_LOKAL_KM='            . max(5,   min(100, intval($_POST['tawes_regen_lokal_km']     ?? 25)))  . "\n";
             $c .= 'UPSTREAM_WINKEL_GRAD='      . max(20,  min(90,  intval($_POST['tawes_upstream_winkel']    ?? 45)))  . "\n";
             $c .= 'WIND_KASKADE_SCHWELLE_PCT=' . max(30,  min(100, intval($_POST['tawes_kaskade_pct']        ?? 70)))  . "\n";
+            $c .= 'WIND_KASKADE_MAX_ETA_MIN='  . max(30,  min(240, intval($_POST['tawes_kaskade_max_eta']    ?? 90)))  . "\n";
 
             if (file_put_contents($cfgfile, $c) !== false) {
                 $saved = true;
@@ -277,6 +278,13 @@ render_header('app_settings');
                    value="<?= $kask_pct ?>"
                    oninput="document.getElementById('twkp').textContent=this.value; document.getElementById('twkp_kmh').textContent=Math.round(this.value*<?= $boen_val ?>/100)">
             <p class="sl-hint">Ab welchem Prozentsatz der Böen-Alarmschwelle zunehmende Böen upstream eine <b>Vorwarnung</b> (alarm/wind=1) auslösen. <b>70% = empfohlen</b>. Niedrigere Werte = früher, aber mehr Fehlalarme. 100% = Kaskade deaktiviert (kein Vorwarn-Effekt).</p>
+        </div>
+        <div class="sl-slider-row">
+            <label>⏱️ Wind-Kaskade Max. ETA <span class="sl-slider-val" id="twketa"><?= cv('TAWES','WIND_KASKADE_MAX_ETA_MIN','90') ?></span> Min</label>
+            <input type="range" name="tawes_kaskade_max_eta" min="30" max="240" step="15"
+                   value="<?= cv('TAWES','WIND_KASKADE_MAX_ETA_MIN','90') ?>"
+                   oninput="document.getElementById('twketa').textContent=this.value">
+            <p class="sl-hint">Kaskade-Alarm nur wenn die Sturmfront in ≤ X Minuten ankommt. <b>90 Min = empfohlen</b>. Höhere Werte = mehr Fehlalarme bei weit entfernten Fronten. Minimum 30 Min.</p>
         </div>
         <hr>
         <p class="sl-hint">
