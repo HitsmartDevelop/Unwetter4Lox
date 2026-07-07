@@ -193,7 +193,7 @@ TAWES_REGEN_LOKAL_KM     = max(5.0, min(100.0, float(get_cfg('TAWES', 'REGEN_LOK
 TAWES_UPSTREAM_WINKEL    = max(20, min(90, int(get_cfg('TAWES', 'UPSTREAM_WINKEL_GRAD', '45'))))
 TAWES_KASKADE_PCT        = max(30, min(100, int(get_cfg('TAWES', 'WIND_KASKADE_SCHWELLE_PCT', '70'))))
 # ETA-Gate: Kaskade-Alarm nur wenn Sturmfront ≤ X Minuten entfernt (Default 90 Min)
-KASKADE_ALARM_MAX_ETA    = max(30, min(360, int(get_cfg('TAWES', 'WIND_KASKADE_MAX_ETA_MIN', '90'))))
+KASKADE_ALARM_MAX_ETA    = max(30, min(240, int(get_cfg('TAWES', 'WIND_KASKADE_MAX_ETA_MIN', '90'))))
 # Welche ZAMG-Warntypen sollen berücksichtigt werden (kommagetrennte Typ-IDs oder Namen)
 # Standard: alle außer Hitze (6) und Kälte (7)
 _ZAMG_TYPEN_RAW = get_cfg('ZAMG', 'AKTIVE_TYPEN', '1,2,3,4,5,8')
@@ -1453,7 +1453,7 @@ def _notification_tawes(t, alarm=None):
         parts.append(f'💨 Sturmböen aus {wr} in der Umgebung – {_nkm(w_up)} km/h ({n_up} Stationen)')
     elif t.get('wind_kaskade'):
         keta = t.get('wind_kaskade_eta_min', -1)
-        if keta < 0 or keta <= KASKADE_ALARM_MAX_ETA:
+        if (keta < 0 or keta <= KASKADE_ALARM_MAX_ETA) and _kaskade_konsistenz >= 2:
             s = f'💨 Sturmfront aus {wr} nähert sich'
             if keta > 0: s += f' – Ankunft in ~{_neta(keta)} Minuten'
             parts.append(s)
@@ -1807,11 +1807,17 @@ def run():
     # Daemon-Neustart wenn sich der Alarm-Level seit dem letzten Lauf nicht geändert hat.
     # Ohne diese Wiederherstellung würde _prev_alarm_gesamt=-1 dazu führen dass beim ersten
     # publish_all()-Aufruf immer "Level geändert" erkannt wird (z.B. -1→1 = false positive).
-    global _prev_alarm_gesamt
+    global _prev_alarm_gesamt, _kaskade_konsistenz
     _saved_ges = int((st.get('alarm') or {}).get('gesamt', -1))
     if _saved_ges >= 0:
         _prev_alarm_gesamt = _saved_ges
         log.info(f'alarm/zusammenfassung Gate: Letzter Alarm-Level {_saved_ges} aus State geladen – kein Re-Publish bei gleichem Level')
+    # Kaskade-Konsistenz-Gate: bei aktivem Kaskade-Alarm auf 2 setzen damit kein false Entwarnung
+    # beim Neustart entsteht (analog zur _prev_alarm_gesamt-Wiederherstellung in v0.9.49)
+    _saved_wq = (st.get('alarm') or {}).get('wind_quelle', '')
+    if _saved_ges >= 1 and _saved_wq == 'TAWES_KASKADE':
+        _kaskade_konsistenz = 2
+        log.info('Kaskade-Gate: wind_quelle=TAWES_KASKADE aus State geladen – Konsistenz-Zähler auf 2 gesetzt')
 
     # Initiale MQTT-Verbindung
     if not mqtt_connect():
