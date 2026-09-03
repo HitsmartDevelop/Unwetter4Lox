@@ -16,12 +16,16 @@ _stage/
 # Entwickler-Kontext (nicht für andere Nutzer relevant)
 CLAUDE.md
 GEMINI.md
+AGENTS.md
 aimemory.md
 gemini.md
 
 # Laufzeit-Dateien (LoxBerry)
 data/
+log/
 logs/
+issue-*.md
+issue-*.png
 
 # IDE / OS
 .vscode/
@@ -36,3 +40,4 @@ config/unwetter4lox.cfg
 # Interne Entwickler-Hilfsdateien
 bin/unwetter4lox_daemon.py_logging_block.txt
 create-plugin-zip.sh
+.playwright-mcp/

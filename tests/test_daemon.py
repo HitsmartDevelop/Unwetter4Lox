@@ -268,10 +268,11 @@ class TestAlarmLevel(unittest.TestCase):
 class TestLinregSlope(unittest.TestCase):
 
     def test_zu_kurz_null(self):
+        # Guard ist n<2 (seit v0.9.48) – ab 2 Punkten wird eine Steigung berechnet.
         self.assertEqual(D._linreg_slope([]),              0.0)
         self.assertEqual(D._linreg_slope([1.0]),           0.0)
-        self.assertEqual(D._linreg_slope([1.0, 2.0]),      0.0)
-        self.assertEqual(D._linreg_slope([1.0, 2.0, 3.0]), 0.0)
+        self.assertAlmostEqual(D._linreg_slope([1.0, 2.0]),      1.0, places=5)
+        self.assertAlmostEqual(D._linreg_slope([1.0, 2.0, 3.0]), 1.0, places=5)
 
     def test_konstante_serie_null(self):
         self.assertAlmostEqual(D._linreg_slope([5.0]*6), 0.0, places=5)
@@ -923,6 +924,146 @@ class TestLiveAPIs(unittest.TestCase):
                 if float(dd) == 0.0 and float(ff) > 1.0:
                     self.assertTrue(should_use, "Nord-Wind muss verarbeitet werden")
                     self.assertFalse(old_check, "Alter Bug demonstriert: dd=0 war False")
+
+
+# ===========================================================================
+# TEST: v0.9.70 Fixes
+# ===========================================================================
+class TestV0970Fixes(unittest.TestCase):
+
+    def setUp(self):
+        D.REGEN_ALARM = 10.0
+        D.BOEN_ALARM  = 60.0
+        D.KASKADE_ALARM_MAX_ETA = 90
+        D._kaskade_konsistenz = 0
+
+    def tearDown(self):
+        D._kaskade_konsistenz = 0
+
+    # --- _neta: arithmetische Rundung statt Banker's Rounding ---
+    def test_neta_arithmetische_rundung(self):
+        self.assertEqual(D._neta(12), 10)   # 12/5=2.4 → 2 → 10
+        self.assertEqual(D._neta(13), 15)   # 13/5=2.6 → 3 → 15
+        self.assertEqual(D._neta(2.5 * 5), 15)  # 12.5 → 2.5 → arithm. 3 → 15 (round() gäbe 2 → 10)
+
+    # --- _sanitize_nan / save_state ---
+    def test_sanitize_nan_ersetzt_durch_none(self):
+        src = {'a': float('nan'), 'b': [1.0, float('inf')], 'c': {'d': 2.5}}
+        out = D._sanitize_nan(src)
+        self.assertIsNone(out['a'])
+        self.assertIsNone(out['b'][1])
+        self.assertEqual(out['c']['d'], 2.5)
+
+    def test_save_state_mit_nan_schreibt_trotzdem(self):
+        D.STATE_FILE = os.path.join(TMPDIR, 'state_nan.json')
+        D.save_state({'alarm': {'gesamt': 1, 'konfidenz': float('nan')}})
+        self.assertTrue(os.path.exists(D.STATE_FILE))
+        with open(D.STATE_FILE) as f:
+            data = json.load(f)
+        self.assertEqual(data['alarm']['gesamt'], 1)
+        self.assertIsNone(data['alarm']['konfidenz'])
+
+    # --- fetch_json Retry ---
+    def test_fetch_json_retry_bei_500_dann_erfolg(self):
+        import urllib.error
+        calls = {'n': 0}
+        class _Resp:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return b'{"ok": true}'
+        def _fake_urlopen(req, timeout=0):
+            calls['n'] += 1
+            if calls['n'] == 1:
+                raise urllib.error.HTTPError(req.full_url, 503, 'busy', {}, None)
+            return _Resp()
+        with patch('urllib.request.urlopen', _fake_urlopen):
+            r = D.fetch_json('http://x', 'TEST', retries=2)
+        self.assertEqual(r, {'ok': True})
+        self.assertEqual(calls['n'], 2)
+
+    def test_fetch_json_kein_retry_bei_404(self):
+        import urllib.error
+        calls = {'n': 0}
+        def _fake_urlopen(req, timeout=0):
+            calls['n'] += 1
+            raise urllib.error.HTTPError(req.full_url, 404, 'nf', {}, None)
+        with patch('urllib.request.urlopen', _fake_urlopen):
+            r = D.fetch_json('http://x', 'TEST', retries=2)
+        self.assertIsNone(r)
+        self.assertEqual(calls['n'], 1)   # 4xx → sofort abbrechen
+
+    # --- Kaskade: Konsistenz nur bei frischem TAWES ---
+    def _tawes_kaskade(self, eta=30):
+        return {'wind_kaskade': 1, 'wind_kaskade_eta_min': eta, 'sturm_upstream': 0,
+                'wind_upstream_kmh': 45.0, 'regen_upstream': 0, 'regen_lokal': 0, '_api_ok': True}
+    def _zamg_leer(self):
+        return {wt: {'stufe':0,'aktiv':0,'bald':0} for wt in
+                ['wind','regen','schnee','glatteis','gewitter','hitze','kaelte','hagel']}
+
+    def test_kaskade_kein_alarm_nach_einem_frischen_zyklus(self):
+        r = D.build_alarm(self._zamg_leer(), None, self._tawes_kaskade(), {}, tawes_fresh=True)
+        self.assertEqual(D._kaskade_konsistenz, 1)
+        self.assertEqual(r['wind'], 0)   # 1 Zyklus reicht nicht
+
+    def test_kaskade_alarm_nach_zwei_frischen_zyklen(self):
+        D.build_alarm(self._zamg_leer(), None, self._tawes_kaskade(), {}, tawes_fresh=True)
+        r = D.build_alarm(self._zamg_leer(), None, self._tawes_kaskade(), {}, tawes_fresh=True)
+        self.assertEqual(D._kaskade_konsistenz, 2)
+        self.assertEqual(r['wind'], 1)
+        self.assertEqual(r['wind_quelle'], 'TAWES_KASKADE')
+
+    def test_kaskade_zwischenzyklus_zaehlt_nicht_hoch(self):
+        D.build_alarm(self._zamg_leer(), None, self._tawes_kaskade(), {}, tawes_fresh=True)
+        # Zwischen-Loop-Zyklus mit gecachtem TAWES (nicht frisch) → Zähler bleibt 1
+        D.build_alarm(self._zamg_leer(), None, self._tawes_kaskade(), {}, tawes_fresh=False)
+        self.assertEqual(D._kaskade_konsistenz, 1)
+
+    def test_kaskade_eta_ueber_gate_kein_alarm(self):
+        D.build_alarm(self._zamg_leer(), None, self._tawes_kaskade(eta=200), {}, tawes_fresh=True)
+        r = D.build_alarm(self._zamg_leer(), None, self._tawes_kaskade(eta=200), {}, tawes_fresh=True)
+        self.assertEqual(r['wind'], 0)   # ETA 200 > 90 Min → unterdrückt
+
+    def test_kaskade_eta_unbekannt_braucht_3_zyklen(self):
+        for _ in range(2):
+            D.build_alarm(self._zamg_leer(), None, self._tawes_kaskade(eta=-1), {}, tawes_fresh=True)
+        r2 = D.build_alarm(self._zamg_leer(), None, self._tawes_kaskade(eta=-1), {}, tawes_fresh=True)
+        # nach 2 Zyklen noch kein Alarm (bei ETA -1 sind 3 nötig), nach 3 dann ja
+        self.assertEqual(D._kaskade_konsistenz, 3)
+        self.assertEqual(r2['wind'], 1)
+
+    def test_tawes_stale_ignoriert_sturm(self):
+        t = {'sturm_upstream': 1, 'wind_upstream_kmh': 130.0, 'wind_kaskade': 0,
+             'regen_upstream': 0, 'regen_lokal': 0, '_api_ok': True}
+        r = D.build_alarm(self._zamg_leer(), None, t, {}, tawes_stale=True)
+        self.assertEqual(r['wind'], 0)   # veraltete TAWES-Daten → kein Alarm
+
+    # --- INCA-only Wind braucht Persistenz ---
+    def _inca_wind(self, fx60, persist):
+        return {'fx_max_60min': fx60, 'fx_jetzt': fx60, 'fx_max_30min': fx60,
+                'rr_jetzt': 0.0, 'minuten_bis_regen': -1, 'fx_alarm_persist': persist,
+                'pt_jetzt': 255, '_api_ok': True}
+
+    def test_inca_wind_einzelspitze_kein_alarm(self):
+        r = D.build_alarm(self._zamg_leer(), self._inca_wind(120.0, 0), None, {})
+        self.assertEqual(r['wind'], 0)
+
+    def test_inca_wind_persistent_stufe_1(self):
+        r = D.build_alarm(self._zamg_leer(), self._inca_wind(120.0, 1), None, {})
+        self.assertEqual(r['wind'], 1)
+
+
+class TestZamgStartzeit(unittest.TestCase):
+    def _resp(self, warnings):
+        return {'type': 'Feature', 'properties': {'warnings': warnings}}
+
+    def test_warnung_ohne_startzeit_uebersprungen(self):
+        now = int(time.time())
+        w = {'properties': {'rawinfo': {'wtype': '5', 'wlevel': '2',
+                                        'start': '', 'end': str(now + 7200)}}}
+        with patch.object(D, 'fetch_json', return_value=self._resp([w])):
+            r = D.fetch_zamg()
+        self.assertEqual(r['gewitter']['aktiv'], 0)
+        self.assertEqual(r['max_stufe'], 0)
 
 
 # ===========================================================================

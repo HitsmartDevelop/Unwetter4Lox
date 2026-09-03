@@ -8,7 +8,6 @@ PLUGIN="unwetter4lox"
 LBHOMEDIR="${LBHOMEDIR:-/opt/loxberry}"
 CFGFILE="${LBHOMEDIR}/config/plugins/${PLUGIN}/${PLUGIN}.cfg"
 CFGBAK_TMP="/tmp/${PLUGIN}_cfg_upgrade.bak"
-DAEMON="${LBHOMEDIR}/system/daemons/plugins/${PLUGIN}"
 PIDFILE="${LBHOMEDIR}/log/plugins/${PLUGIN}/daemon.pid"
 
 # Config sichern (vor Update, da LoxBerry config/-Ordner beim Update löscht)
@@ -19,15 +18,10 @@ else
     echo "<INFO> Keine bestehende Konfiguration vorhanden – kein Backup nötig"
 fi
 
-# Alten Daemon sauber stoppen BEVOR neue Dateien installiert werden.
-# Verhindert RC=7-Loop durch zwei gleichzeitig laufende Instanzen nach dem Update.
+# Alten Daemon stoppen BEVOR neue Dateien installiert werden (verhindert RC=7-Loop).
+# WICHTIG: NICHT 'daemon stop' verwenden – das würde den Enable-Marker löschen und den
+# Autostart nach dem Update unterdrücken. Direktes Beenden über PID + pkill lässt ihn stehen.
 echo "<INFO> Stoppe Daemon vor Plugin-Update..."
-if [ -f "${DAEMON}" ]; then
-    sudo "${DAEMON}" stop 2>/dev/null \
-        && echo "<OK> Daemon via Daemon-Script gestoppt" \
-        || echo "<INFO> Daemon-Script stop fehlgeschlagen (vermutlich nicht konfiguriert)"
-fi
-# Zusätzlich direkt killen – Fallback falls sudo noch nicht eingerichtet (Erstinstall)
 if [ -f "${PIDFILE}" ]; then
     PID=$(cat "${PIDFILE}" 2>/dev/null)
     if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then

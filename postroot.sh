@@ -114,6 +114,15 @@ fi
 # wiederhergestellt und sudoers ist gesetzt. postinstall.sh läuft VOR postroot.sh,
 # dort fehlt noch die Config-Restore → LAT/LON nicht lesbar → kein Start möglich.
 # preupgrade.sh hat den alten Daemon bereits gestoppt → kein Doppelstart.
+DATADIR="${LBHOMEDIR}/data/plugins/${PLUGIN}"
+STATEFILE="${DATADIR}/state.json"
+ENABLEFILE="${DATADIR}/daemon.enabled"
+mkdir -p "${DATADIR}"; chown loxberry:loxberry "${DATADIR}" 2>/dev/null || true
+
+# Nach Installation/Update wird der Daemon gestartet (sofern Standort konfiguriert).
+# 'daemon start' legt dabei den Enable-Marker an → Autostart/Watchdog aktiv.
+# Ein späteres bewusstes "Stop" im UI entfernt den Marker → dann bleibt er auch nach
+# Reboot/Watchdog/03:00 gestoppt. Ein Plugin-Update reaktiviert ihn (bewusste Aktion).
 if [ -f "${DAEMONSCRIPT}" ] && [ -f "${CFGFILE}" ]; then
     LAT=$(grep "^LAT=" "${CFGFILE}" 2>/dev/null | cut -d= -f2 | tr -d ' \r')
     LON=$(grep "^LON=" "${CFGFILE}" 2>/dev/null | cut -d= -f2 | tr -d ' \r')
@@ -133,13 +142,15 @@ if [ -f "${DAEMONSCRIPT}" ] && [ -f "${CFGFILE}" ]; then
     fi
 fi
 
-# /etc/cron.d/ Eintrag: zuverlässiger als user-crontab, überlebt Updates
-# @reboot:  startet Daemon 120s nach Systemstart (MQTT-Broker braucht Zeit)
-# 0 3 *:    täglicher Neustart um 03:00 Uhr (bereinigt Langzeit-MQTT-Probleme)
-# */5 *:    Watchdog – prüft ob Daemon noch läuft, bereinigt State bei Absturz
+# /etc/cron.d/ Eintrag: zuverlässiger als user-crontab, überlebt Updates.
+# ALLE Jobs prüfen zuerst den Enable-Marker (${ENABLEFILE}) → ein per UI gestopptes
+# Plugin wird NICHT ungefragt wieder gestartet.
+# @reboot:       startet Daemon 120s nach Systemstart (MQTT-Broker braucht Zeit)
+# 0 3:           täglicher Neustart um 03:00 Uhr
+# 1-59/5:        Liveness-Watchdog – Prozess tot (pgrep, nicht PID-Datei!) → Neustart
+# 3-59/5:        Hänge-Watchdog – Prozess lebt, aber state.json seit > 20 Min nicht aktualisiert → restart
 CROND="/etc/cron.d/${PLUGIN}"
 PIDFILE="${LBHOMEDIR}/log/plugins/${PLUGIN}/daemon.pid"
-STATEFILE="${LBHOMEDIR}/data/plugins/${PLUGIN}/state.json"
 if [ -f "${DAEMONSCRIPT}" ]; then
     cat > "${CROND}" << CRONEOF
 # Unwetter4Lox – Autostart + Watchdog + täglicher Restart
@@ -147,16 +158,18 @@ if [ -f "${DAEMONSCRIPT}" ]; then
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
 
-@reboot root sleep 120 && runuser -u loxberry -- ${DAEMONSCRIPT} start >/dev/null 2>&1
-0 3 * * * root runuser -u loxberry -- ${DAEMONSCRIPT} stop >/dev/null 2>&1; sleep 10; runuser -u loxberry -- ${DAEMONSCRIPT} start >/dev/null 2>&1
-1-59/5 * * * * root if [ -f "${PIDFILE}" ] && ! kill -0 "\$(cat ${PIDFILE})" 2>/dev/null; then sleep 15; pgrep -f "unwetter4lox_daemon.py" >/dev/null 2>&1 || { rm -f "${PIDFILE}"; runuser -u loxberry -- ${DAEMONSCRIPT} start >/dev/null 2>&1; }; fi
+@reboot root sleep 120; if [ -f "${ENABLEFILE}" ]; then runuser -u loxberry -- ${DAEMONSCRIPT} start >/dev/null 2>&1; fi
+0 3 * * * root if [ -f "${ENABLEFILE}" ]; then runuser -u loxberry -- ${DAEMONSCRIPT} restart >/dev/null 2>&1; fi
+1-59/5 * * * * root if [ -f "${ENABLEFILE}" ] && ! pgrep -f "unwetter4lox_daemon.py" >/dev/null 2>&1; then sleep 15; if ! pgrep -f "unwetter4lox_daemon.py" >/dev/null 2>&1; then rm -f "${PIDFILE}"; runuser -u loxberry -- ${DAEMONSCRIPT} start >/dev/null 2>&1; fi; fi
+3-59/5 * * * * root if [ -f "${ENABLEFILE}" ] && pgrep -f "unwetter4lox_daemon.py" >/dev/null 2>&1 && [ -n "\$(find "${STATEFILE}" -mmin +20 2>/dev/null)" ]; then runuser -u loxberry -- ${DAEMONSCRIPT} restart >/dev/null 2>&1; fi
 CRONEOF
     chmod 0644 "${CROND}"
     chown root:root "${CROND}" 2>/dev/null
     echo "<OK> Cron-Jobs angelegt: ${CROND}"
-    echo "<OK>   @reboot  – Autostart 120s nach Systemstart"
-    echo "<OK>   03:00    – Täglicher Restart (bereinigt MQTT-Langzeitprobleme)"
-    echo "<OK>   */5 min  – Watchdog: State löschen + Neustart bei Daemon-Absturz"
+    echo "<OK>   @reboot   – Autostart 120s nach Systemstart (nur wenn aktiviert)"
+    echo "<OK>   03:00     – Täglicher Restart (nur wenn aktiviert)"
+    echo "<OK>   */5 min   – Liveness-Watchdog: Neustart bei totem Prozess"
+    echo "<OK>   */5 min   – Hänge-Watchdog: Neustart wenn state.json > 20 Min alt"
 else
     echo "<WARNING> Daemon-Script nicht gefunden – Cron konnte nicht angelegt werden: ${DAEMONSCRIPT}"
 fi

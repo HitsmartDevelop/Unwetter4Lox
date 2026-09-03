@@ -224,6 +224,8 @@ render_header('app_help');
 <tr><td><code>tawes/druck_trend</code></td><td>hPa/20min</td><td>Drucktendenz der letzten 20 Min – Werte unter -0,5 deuten auf herannahende Front hin</td></tr>
 <tr><td><code>tawes/naechste_station</code></td><td>Text</td><td>Nächste Upstream-Station, z.B. "ATTNANG (18km) NW"</td></tr>
 <tr><td><code>tawes/stationen_anzahl</code></td><td>Anzahl</td><td>Anzahl geladener Stationen im Radius</td></tr>
+<tr><td><code>tawes/api_ok</code></td><td>0 / 1</td><td>Letzter TAWES-Abruf erfolgreich (0 erst nach 3 Fehlversuchen in Folge)</td></tr>
+<tr><td><code>tawes/stale</code></td><td>0 / 1</td><td>TAWES-Daten veraltet (API-Ausfall) – Wind-/Regen-Signale werden dann für die Alarm-Berechnung ignoriert</td></tr>
 <tr><td><code>tawes/gewitter_signal</code></td><td>0 / 1</td><td>Reserviert – Blitzortung-Integration geplant (derzeit immer 0)</td></tr>
 </tbody></table>
 </div>
@@ -256,12 +258,13 @@ render_header('app_help');
 <div class="sl-details-body">
 <table class="sl-mqtt-tbl"><thead><tr><th>Topic</th><th>Werte</th><th>Bedeutung</th></tr></thead><tbody>
 <tr><td><code>status</code></td><td>OK / Error</td><td>Systemstatus als Klartext</td></tr>
-<tr><td><code>status/api_ok</code></td><td>0 / 1</td><td>0 = mind. eine API meldet Fehler</td></tr>
-<tr><td><code>status/api_fehler</code></td><td>Text</td><td>Fehlertext der fehlgeschlagenen APIs (leer = alles OK)</td></tr>
-<tr><td><code>status/zamg_ok</code></td><td>0 / 1</td><td>ZAMG-API erreichbar</td></tr>
-<tr><td><code>status/inca_ok</code></td><td>0 / 1</td><td>INCA-API erreichbar</td></tr>
-<tr><td><code>status/tawes_ok</code></td><td>0 / 1</td><td>TAWES-API erreichbar</td></tr>
+<tr><td><code>status/api_ok</code></td><td>0 / 1</td><td>0 = mind. eine API meldet Fehler (erst nach 3 Fehlversuchen in Folge)</td></tr>
+<tr><td><code>status/api_fehler</code></td><td>Text</td><td>Fehlertext der fehlgeschlagenen APIs (leer = alles OK). Ein einzelner Timeout löst noch nichts aus – der Abruf wird wiederholt.</td></tr>
+<tr><td><code>status/zamg_ok</code></td><td>0 / 1</td><td>ZAMG-API erreichbar (0 erst nach 3 Fehlversuchen in Folge)</td></tr>
+<tr><td><code>status/inca_ok</code></td><td>0 / 1</td><td>INCA-API erreichbar (0 erst nach 3 Fehlversuchen in Folge)</td></tr>
+<tr><td><code>status/tawes_ok</code></td><td>0 / 1</td><td>TAWES-API erreichbar (0 erst nach 3 Fehlversuchen in Folge)</td></tr>
 <tr><td><code>status/mqtt_reconnects</code></td><td>Zahl</td><td>MQTT-Reconnects seit Daemon-Start</td></tr>
+<tr><td><code>status/mqtt_fehler</code></td><td>Text</td><td>Letzter MQTT-Trennungsgrund (leer = Verbindung OK; wird bei jedem erfolgreichen Reconnect geleert)</td></tr>
 <tr><td><code>status/last_seen</code></td><td>Unix-TS</td><td>Letzter erfolgreicher Publish-Zeitstempel</td></tr>
 <tr><td><code>letzter_abruf_epoch</code></td><td>Unix-TS</td><td>Wenn &gt;10 Min nicht aktualisiert → Daemon prüfen</td></tr>
 <tr><td><code>letzter_abruf_datum</code></td><td>Text</td><td>Letzter Abruf als lesbares Datum (DD.MM.YYYY HH:MM:SS)</td></tr>
@@ -409,15 +412,15 @@ render_header('app_help');
 <details class="sl-details-nested">
 <summary>Wie oft werden MQTT-Notifications gesendet?</summary>
 <div class="sl-details-body">
-<p>Das Plugin verwendet zwei unterschiedliche Gate-Mechanismen:</p>
-<p><b><code>alarm/zusammenfassung</code> – Level-Gate:</b> Wird nur gesendet wenn sich das <b>Alarm-Level ändert</b> – also beim Übergang 0→1 (erster Alarm), 1→2 (Eskalation), 2→3 (Extremwarnung) oder bei einer Entwarnung (zurück auf 0). Solange das Level gleich bleibt, bleibt der Topic stabil. Ideal für Loxone-Automatisierungen die auf Zustandswechsel triggern.</p>
-<p><b><code>notification/alle</code>, <code>notification/tawes</code>, <code>notification/inca</code> – Inhalts-Gate:</b> Wird gesendet wenn sich der <b>Text ändert</b> – unabhängig vom Alarm-Level. Zahlenwerte werden auf gröbere Stufen gerundet, damit kleine Messschwankungen keine Meldung auslösen:</p>
+<p><b><code>alarm/zusammenfassung</code>:</b> Primär ein <b>Level-Gate</b> – gesendet wenn sich das Alarm-Level ändert (0→1 erster Alarm, 1→2 Eskalation, Entwarnung zurück auf 0). Solange das Level gleich bleibt, bleibt der Topic stabil – ideal für Loxone-Automatisierungen die auf Zustandswechsel triggern. Zusätzlich als Selbstheilung: ein Inhalts-Gate (holt einen bei kurzem MQTT-Ausfall verpassten Publish nach) und ein 30-Minuten-Heartbeat. Beim Daemon-Start wird der Topic einmal neu gesendet, damit die gespeicherte Meldung im Broker immer zum tatsächlichen Alarm passt.</p>
+<p><b><code>notification/alle</code> – Level-Gate + 30-Minuten-Heartbeat:</b> Textänderungen bei gleichem Level (ETA-Drift, Windrichtungswechsel) lösen keine Meldung aus.</p>
+<p><b><code>notification/tawes</code>, <code>notification/inca</code> – Inhalts-Gate</b> mit 30-Minuten-Mindestabstand bei gleichem Level. Zahlenwerte werden gerundet, damit kleine Messschwankungen keine Meldung auslösen:</p>
 <ul>
     <li><b>Wind:</b> 10 km/h-Schritte – 41–49 km/h erscheinen als „40 km/h" oder „50 km/h"</li>
     <li><b>Regen:</b> 10 mm/h-Schritte – 8–14 mm/h erscheinen als „10 mm/h"</li>
     <li><b>ETA:</b> 5-Minuten-Schritte – 47 Minuten erscheint als „45 Minuten"</li>
 </ul>
-<p><code>notification/alle</code> erscheint zusätzlich alle 30 Minuten als stiller Heartbeat-Publish (für MQTT-Reconnect-Fälle). Die Alarm-Berechnung selbst bleibt von der Rundung unberührt.</p>
+<p>Der zu einem Topic gehörende Merker wird nur fortgeschrieben wenn die Veröffentlichung tatsächlich erfolgreich war – geht ein Publish bei kurzem Verbindungsabriss verloren, wird er im nächsten Zyklus wiederholt. Die Alarm-Berechnung selbst bleibt von der Rundung unberührt.</p>
 </div>
 </details>
 
@@ -425,6 +428,14 @@ render_header('app_help');
 <summary>Wo finde ich ältere Logs?</summary>
 <div class="sl-details-body">
 <p>Der Log-Tab zeigt alle verfügbaren Sessions (max. 7) der letzten Daemon-Starts. Jeder Start erstellt eine eigene Log-Datei mit Zeitstempel im Namen.</p>
+</div>
+</details>
+
+<details class="sl-details-nested">
+<summary>Was passiert wenn ich den Daemon stoppe?</summary>
+<div class="sl-details-body">
+<p>Der „Stop"-Button beendet den Daemon <b>dauerhaft</b>: Autostart nach einem Reboot, der tägliche Neustart um 03:00 Uhr und der Watchdog werden alle deaktiviert. Der Daemon läuft erst wieder wenn du hier „Start" drückst. Intern wird dafür der Merker <code>data/plugins/unwetter4lox/daemon.enabled</code> entfernt bzw. angelegt.</p>
+<p>Ein <b>Absturz</b> ist etwas anderes: der Merker bleibt erhalten, und der Watchdog startet den Daemon innerhalb von ~5 Minuten neu (Grund steht im Log). Es gibt zwei Watchdogs – einer prüft ob der Prozess überhaupt läuft, der andere ob der Daemon noch Daten schreibt (Neustart wenn <code>state.json</code> länger als 20 Minuten nicht aktualisiert wurde).</p>
 </div>
 </details>
 

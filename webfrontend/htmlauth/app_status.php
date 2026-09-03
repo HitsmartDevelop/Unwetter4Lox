@@ -28,6 +28,9 @@ if ($pid && is_numeric($pid)) {
                        || strpos($cmdline, 'unwetter4lox') !== false;
     }
 }
+// Enable-Marker: gesetzt = Autostart/Watchdog aktiv. Fehlt er, wurde der Daemon
+// bewusst gestoppt (Stop-Button) und wird NICHT automatisch neu gestartet.
+$daemon_enabled = file_exists($lbpdatadir . '/daemon.enabled');
 
 // ── MQTT Broker-Anzeige ──
 $use_lb_mqtt = ($cfg['MQTT']['USE_LOXBERRY_MQTT'] ?? '1') == '1';
@@ -216,7 +219,10 @@ foreach ($cat_keys as $key):
                     &nbsp;·&nbsp; Letzter Abruf:
                     <b <?= $is_stale ? 'class="stale"' : '' ?>><?= h($state['letztes_update'] ?? '–') ?></b>
                     <?php if ($is_stale): ?>
-                    <br><span class="stale">⚠️ Seit <?= round($age/60) ?> min keine Daten – Daemon hängt?</span>
+                    <br><span class="stale">⚠️ Seit <?= round($age/60) ?> min keine Daten – Watchdog startet nach 20 min automatisch neu</span>
+                    <?php endif; ?>
+                    <?php if (!$daemon_running && !$daemon_enabled): ?>
+                    <br><span class="stale">⏸️ Deaktiviert – manuell gestoppt. Kein Autostart, kein Watchdog. „Start" reaktiviert.</span>
                     <?php endif; ?>
                     <br>
                     🌩️ GeoSphere: <b><?= h($state['zamg_letztes_update'] ?? '–') ?></b>
@@ -231,7 +237,7 @@ foreach ($cat_keys as $key):
             <div class="sl-daemon-btns">
 <?php if ($daemon_running): ?>
                 <button id="btn-restart" class="sl-btn primary sm">↺ Restart</button>
-                <button class="sl-btn danger sm" onclick="if(confirm('Daemon wirklich stoppen? Er startet erst wieder manuell oder per Watchdog (5 Min).')) fetch('ajax.php?action=stop_json').then(function(){setTimeout(function(){location.reload()},1500)})">■ Stop</button>
+                <button class="sl-btn danger sm" onclick="if(confirm('Daemon wirklich stoppen? Autostart nach Reboot und Watchdog werden deaktiviert – der Daemon startet erst wieder wenn du hier „Start" drückst.')) fetch('ajax.php?action=stop_json').then(function(){setTimeout(function(){location.reload()},1500)})">■ Stop</button>
 <?php else: ?>
                 <button id="btn-start" class="sl-btn success sm" <?= !$coords_set ? 'disabled' : '' ?>>▶ Start</button>
 <?php endif; ?>

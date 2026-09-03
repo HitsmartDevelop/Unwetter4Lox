@@ -1,5 +1,5 @@
 """Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
-DAEMON_VERSION = '0.9.69'
+DAEMON_VERSION = '0.9.70'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
 try: import fcntl  # Exklusiv-Lock – nur auf Linux/LoxBerry verfügbar
 except ImportError: fcntl = None
@@ -240,7 +240,7 @@ def _analyse_trend():
     - rr_slope / fx_slope: Steigung der kombinierten Intensitätsserie (mm/h pro Zyklus)
     - inca_trend_zyklen: wie viele aufeinander folgende Zyklen zeigt INCA Regen-Signal
 
-    Gibt leeres Dict zurück wenn < 3 Einträge vorhanden.
+    Gibt Default-Dict zurück wenn < 2 Einträge vorhanden.
     """
     h = list(_TREND_HISTORY)
     if len(h) < 2:
@@ -294,7 +294,11 @@ def _analyse_trend():
     if len(eta_serie) >= 2:  # _linreg_slope() braucht nur >= 2 Punkte
         eta_sl = _linreg_slope(eta_serie)
         if eta_sl < -0.5:  # ETA nimmt ab → Regen nähert sich
-            eta_korrigiert = max(0, int(eta_serie[-1] + eta_sl))
+            # v0.9.70: nicht unter die Hälfte des aktuellen INCA-Rohwerts extrapolieren –
+            # bei steiler Steigung sprang eta_korrigiert sonst auf 0 ("Regen jetzt") obwohl
+            # INCA noch 40 Min sagt.
+            _floor = int(eta_serie[-1] * 0.5)
+            eta_korrigiert = max(0, _floor, int(eta_serie[-1] + eta_sl))
 
     # Aktive Quellen im letzten Zyklus
     last = h[-1]
@@ -417,6 +421,7 @@ _last_successful_publish  = 0.0   # Watchdog: wann hat zuletzt ein Publish gekla
 _disconnect_since         = 0.0   # Watchdog: seit wann sind wir getrennt
 _first_disco_time         = 0.0   # Zeit des ERSTEN Disconnects – nur bei rc=0 (Connect) zurückgesetzt
 _last_hard_reset          = 0.0   # Cooldown-Schutz: verhindert mqtt_connect()-Dauerschleifen bei Broker-Ausfall
+_last_connect_retry       = 0.0   # Cooldown für aktiven Erst-Connect-Retry (Broker beim Boot noch nicht erreichbar)
 _prev_notif_alle          = ''    # Inhalts-Gate: letzter publizierter notification/alle Text
 _prev_notif_alle_ts       = 0.0   # Zeitstempel der letzten notification/alle Veröffentlichung (Heartbeat)
 _prev_notif_tawes         = ''    # Inhalts-Gate: letzter publizierter notification/tawes Text
@@ -424,7 +429,9 @@ _prev_notif_tawes_ts      = 0.0   # Zeitstempel der letzten notification/tawes-V
 _prev_notif_inca          = ''    # Inhalts-Gate: letzter publizierter notification/inca Text
 _prev_notif_inca_ts       = 0.0   # Zeitstempel der letzten notification/inca-Veröffentlichung
 _prev_alarm_gesamt        = -1    # Level-Gate: letztes publiziertes Alarm-Level (−1 = noch nie publiziert)
-_prev_zusammenfassung     = ''    # Level-Gate: letzter publizierter alarm/zusammenfassung Text
+_prev_zusammenfassung     = ''    # Inhalts-Gate: letzter publizierter alarm/zusammenfassung Text
+_prev_zusammenfassung_ts  = 0.0   # Zeitstempel der letzten alarm/zusammenfassung-Veröffentlichung (Heartbeat)
+_fail_streak              = {'zamg': 0, 'inca': 0, 'tawes': 0}  # aufeinanderfolgende API-Fehlversuche pro Quelle
 _last_mqtt_error_text     = ''    # Letzter MQTT-Disconnect-Grund (für status/mqtt_fehler Topic)
 _lock_fd                  = None  # Exklusiv-Lock File-Descriptor (fcntl.flock)
 _kaskade_konsistenz       = 0     # Aufeinanderfolgende Zyklen mit Kaskaden-Erkennung (ETA-Konsistenz-Gate)
@@ -441,11 +448,16 @@ _MQTT_RC = {
 }
 
 def _on_connect(c, u, f, rc):
-    global _mqtt_connect_time, _mqtt_reconnect_count, _disconnect_since
+    global _mqtt_connect_time, _mqtt_reconnect_count, _disconnect_since, _last_mqtt_error_text
     if rc == 0:
         _mqtt_connected.set()
         _mqtt_connect_time = time.time()
         _disconnect_since  = 0.0
+        # v0.9.70: Fehlertext bei erfolgreichem (Re-)Connect leeren. Vorher wurde
+        # _last_mqtt_error_text nur bei einem SAUBEREN Disconnect (rc==0) geleert – der
+        # kommt praktisch nur beim Herunterfahren vor. Nach jedem transienten MQTT-Blip
+        # blieb status/mqtt_fehler sonst dauerhaft retained gesetzt.
+        _last_mqtt_error_text = ''
         # _first_disco_time wird NICHT hier zurückgesetzt!
         # Beim RC=7-Loop reconnectet paho alle ~5s mit RC=0 und würde sonst den
         # 10-Min-Timer jedes Mal nullen. Stattdessen: Reset erst nach 120s Stabilität im Main-Loop.
@@ -545,13 +557,23 @@ def publish(topic, value, retain=True):
         _mqtt_connected.clear()
         return False
 
-def fetch_json(url, provider):
+def fetch_json(url, provider, retries=2, timeout=22):
+    """HTTP GET + JSON-Parse mit Retry.
+    v0.9.70: Bis zu `retries` Wiederholungen mit kurzem Backoff bei Timeout / 5xx /
+    Verbindungsfehler. GeoSphere/ZAMG liefern regelmäßig transiente Fehler – ein
+    einzelner Fehlversuch soll NICHT sofort zu 'API Fehler' im Status führen
+    (das übernimmt der Fehler-Streak-Zähler im Main-Loop)."""
     log.debug(f'[{provider}] → GET {url}')
-    try:
-        req = urllib.request.Request(url, headers={'User-Agent': f'Unwetter4Lox/{DAEMON_VERSION}'})
-        with urllib.request.urlopen(req, timeout=15) as r:
-            raw = r.read().decode()
-            data = json.loads(raw)
+    _last_err = None
+    for _versuch in range(retries + 1):
+        if _versuch > 0:
+            time.sleep(min(5, 2 * _versuch))
+            log.debug(f'[{provider}] Retry {_versuch}/{retries}')
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': f'Unwetter4Lox/{DAEMON_VERSION}'})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                raw = r.read().decode()
+                data = json.loads(raw)
             # Kompakte Debug-Zusammenfassung der Antwort (kein Dump des vollen JSON)
             try:
                 if isinstance(data, dict):
@@ -572,15 +594,21 @@ def fetch_json(url, provider):
                 summary = '(Zusammenfassung nicht möglich)'
             log.debug(f'[{provider}] ← HTTP 200 | {summary} | {len(raw)} Bytes')
             return data
-    except urllib.error.HTTPError as e:
-        body = ''
-        try: body = e.read().decode('utf-8', errors='replace')[:300]
-        except: pass
-        log.error(f'HTTP {provider}: {e} | {url[:120]} | API-Antwort: {body}')
-        return None
-    except Exception as e:
-        log.error(f'HTTP {provider}: {e} | {url[:120]}')
-        return None
+        except urllib.error.HTTPError as e:
+            _last_err = e
+            body = ''
+            try: body = e.read().decode('utf-8', errors='replace')[:300]
+            except: pass
+            # 5xx / 429 → transient, Retry sinnvoll. 4xx (außer 429) → dauerhaft, kein Retry.
+            _transient = e.code >= 500 or e.code == 429
+            log.error(f'HTTP {provider}: {e} | {url[:120]} | API-Antwort: {body}')
+            if not _transient:
+                return None
+        except Exception as e:
+            _last_err = e
+            log.error(f'HTTP {provider}: {e} | {url[:120]}')
+    log.error(f'HTTP {provider}: nach {retries + 1} Versuchen aufgegeben ({_last_err})')
+    return None
 
 # ---------------------------------------------------------------------------
 # TAWES 360° Stationsnetz
@@ -676,7 +704,10 @@ def fetch_tawes_data(station_ids, duration_min=0):
         url = f'https://dataset.api.hub.geosphere.at/v1/station/current/tawes-v1-10min?parameters=RR,FF,FFX,DD,P,RF&{sid_params}&output_format=geojson'
     data = fetch_json(url, 'TAWES-Data')
     if not data: return {}
-    ts_list, features, canon_to_orig, res = data.get('timestamps', []), data.get('features', []), {_canon_sid(str(i)): str(i) for i in ids}, {}
+    canon_to_orig = {_canon_sid(str(i)): str(i) for i in ids}
+    if len(canon_to_orig) < len(ids):
+        log.warning(f'TAWES: Stations-ID-Kollision nach Kanonisierung ({len(ids)} IDs → {len(canon_to_orig)} eindeutig) – Messwerte könnten vermischt werden')
+    ts_list, features, res = data.get('timestamps', []), data.get('features', []), {}
     for f in features:
         p = f.get('properties', {}); raw_sid = p.get('station') or p.get('id') or f.get('id') or ''
         sid = canon_to_orig.get(_canon_sid(str(raw_sid)), str(raw_sid)); params = p.get('parameters', {}); points = []
@@ -690,9 +721,27 @@ def fetch_tawes_data(station_ids, duration_min=0):
                 except: return None
             points.append({'ts': _parse_iso(ts), 'RR': _v('RR'), 'FF': _v('FF'), 'FFX': _v('FFX'), 'DD': _v('DD'), 'P': _v('P'), 'RF': _v('RF')})
         if points: res[sid] = points
-    label = 'hist' if duration_min > 0 else 'aktuell'
-    log.debug(f'TAWES-API ({label}): {len(res)}/{len(ids)} Stationen mit Messwerten')
-    return {s: p[-1] for s, p in res.items()} if duration_min == 0 else res
+    if duration_min > 0:
+        log.debug(f'TAWES-API (hist): {len(res)}/{len(ids)} Stationen mit Messwerten')
+        return res
+    # v0.9.70: aktueller Endpoint – Datenpunkte älter als 30 Min verwerfen.
+    # GeoSphere liefert bei verspätet meldenden Stationen den letzten (alten) Punkt als
+    # "current". Ohne diese Prüfung wanderten 20–60 Min alte Böen-/Regenwerte als
+    # vermeintlich aktuelle Messung in Puffer und Alarm-Logik.
+    _now_ts = int(time.time())
+    out = {}
+    _verworfen = 0
+    for s, p in res.items():
+        if not p: continue
+        last = p[-1]
+        _pts = last.get('ts', 0)
+        if _pts and _pts < _now_ts - 1800:
+            _verworfen += 1
+            continue
+        out[s] = last
+    log.debug(f'TAWES-API (aktuell): {len(out)}/{len(ids)} Stationen mit frischen Messwerten'
+              + (f' ({_verworfen} veraltet verworfen)' if _verworfen else ''))
+    return out
 
 def correlate_tawes(initial_history=False):
     global TAWES_BUFFER
@@ -700,7 +749,11 @@ def correlate_tawes(initial_history=False):
                           bearing=round(_bearing(LAT, LON, st['lat'], st['lon']), 1))
                      for st in load_tawes_stations()], key=lambda x: x['dist_km'])
     nearby = [st for st in nearby if 2 < st['dist_km'] <= TAWES_MAX_KM][:TAWES_MAX_STATIONS]
-    if not nearby: return {}
+    if not nearby:
+        # v0.9.70: Stationsliste leer (Metadata-Endpoint aus) → als API-Fehler melden statt
+        # stumm {} zurückzugeben (sonst dachte der Loop "OK" und TAWES verstummte lautlos).
+        log.warning('TAWES: keine Stationen in Reichweite / Stationsliste nicht ladbar')
+        return {'_api_ok': False}
     if initial_history:
         # 120 Minuten entspricht maxlen=12 × 10min – Buffer vollständig befüllen
         hist = fetch_tawes_data([s['id'] for s in nearby], duration_min=120)
@@ -708,7 +761,11 @@ def correlate_tawes(initial_history=False):
             if sid not in TAWES_BUFFER: TAWES_BUFFER[sid] = deque(maxlen=12)
             for p in points: TAWES_BUFFER[sid].append(p)
     raw = fetch_tawes_data([s['id'] for s in nearby])
-    if not raw and not initial_history: return {'_api_ok': False}
+    if not raw:
+        # v0.9.70: auch beim ersten Zyklus (initial_history) als API-Fehler melden wenn der
+        # 'current'-Abruf nichts liefert – der Puffer ist dann zwar aus der 2h-Historie gefüllt,
+        # aber eine Alarm-Auswertung auf bis zu 2h alten Daten wäre falsch.
+        return {'_api_ok': False}
     for sid, vals in raw.items():
         # Nur Einträge mit mindestens einem Messwert speichern – verhindert dass
         # Stationen die vorübergehend keine Daten liefern den Buffer mit None-Werten
@@ -716,11 +773,18 @@ def correlate_tawes(initial_history=False):
         if any(vals.get(k) is not None for k in ('RR', 'FF', 'FFX')):
             if sid not in TAWES_BUFFER: TAWES_BUFFER[sid] = deque(maxlen=12)
             TAWES_BUFFER[sid].append(vals)
-    def _dv(sid, k, m=1.0):
+    def _dv(sid, k, m=1.0, max_age_s=None):
+        """Aktueller Messwert, sonst jüngster Puffer-Wert als Fallback.
+        v0.9.70: max_age_s begrenzt den Fallback zeitlich – für alarm-relevante Parameter
+        (RR/FF/FFX) auf 15 Min, damit keine 30–40 Min alten Geisterböen als 'aktuell' gelten."""
         v = raw.get(sid, {}).get(k)
         if v is not None: return round(v * m, 1)
+        _cut = (int(time.time()) - max_age_s) if max_age_s else None
         for e in reversed(list(TAWES_BUFFER.get(sid, []))[-3:]):
-            if e.get(k) is not None: return round(e[k] * m, 1)
+            if e.get(k) is None: continue
+            _ets = e.get('ts') or 0
+            if _cut is not None and _ets and _ets < _cut: continue
+            return round(e[k] * m, 1)
         return None
     sin_sum = cos_sum = 0.0; wr_count = 0
     for sid, v in raw.items():
@@ -734,7 +798,7 @@ def correlate_tawes(initial_history=False):
         if wr_count > 0:
             diff = abs(dom_wr - st['bearing']); up = min(diff, 360 - diff) < TAWES_UPSTREAM_WINKEL
         ist_alpin = TAWES_MAX_UPSTREAM_HOEHE > 0 and st.get('alt', 0) > TAWES_MAX_UPSTREAM_HOEHE
-        entry = dict(st, ist_upstream=up, ist_alpin=ist_alpin, RR=_dv(sid,'RR'), FF_kmh=_dv(sid,'FF',3.6), FFX_kmh=_dv(sid,'FFX',3.6),
+        entry = dict(st, ist_upstream=up, ist_alpin=ist_alpin, RR=_dv(sid,'RR',1.0,900), FF_kmh=_dv(sid,'FF',3.6,900), FFX_kmh=_dv(sid,'FFX',3.6,900),
                      DD=vals.get('DD'), P=vals.get('P'), RF=vals.get('RF'), bearing_name=_bearing_to_name(st['bearing']))
         if up: upstream.append(entry)
         all_st.append(entry)
@@ -766,10 +830,13 @@ def correlate_tawes(initial_history=False):
             buf = list(TAWES_BUFFER.get(sid, []))
             if len(buf) < 4: continue
             # Letzte 2 Messungen (= ~10-20 Min) vs. 2-4 Zyklen davor (= ~20-40 Min)
-            recent  = [(b.get('FFX') or 0) * 3.6 for b in buf[-2:]]
-            earlier = [(b.get('FFX') or 0) * 3.6 for b in buf[-5:-2]]
-            if not recent or not earlier: continue
-            r_max = max(recent); e_max = max(earlier) if earlier else 0
+            # v0.9.70: None-Werte HERAUSFILTERN statt auf 0 setzen. Vorher machte eine Messlücke
+            # (b['FFX'] is None → 0) die earlier-Baseline künstlich klein → "+15% Anstieg"
+            # scheinbar erfüllt obwohl es nur eine Datenlücke war.
+            recent  = [b['FFX'] * 3.6 for b in buf[-2:]   if b.get('FFX') is not None]
+            earlier = [b['FFX'] * 3.6 for b in buf[-5:-2] if b.get('FFX') is not None]
+            if not recent or len(earlier) < 2: continue
+            r_max = max(recent); e_max = max(earlier)
             # Zunehmend: Aktuell >= konfigurierte Kaskaden-Schwelle UND um mind. 15% gestiegen
             if r_max >= BOEN_ALARM * _kask_frac and e_max > 0 and r_max >= e_max * 1.15:
                 # FF (mittl. Windgeschwindigkeit) als Frontgeschwindigkeit – besser als Böe (FFX)
@@ -804,15 +871,19 @@ def correlate_tawes(initial_history=False):
         if druck_trend < -0.5:
             log.debug(f'[TAWES druck] Fallende Tendenz: {druck_trend} hPa/20min – mögliche Wetterfront')
 
-    # Regen
+    # Regen – v0.9.70: alpine Stationen aus dem Upstream-Regen-Konsens ausschließen
+    # (identisch zum Wind-Konsens-Filter; CLAUDE.md: "Alpine Stationen aus Konsens ausgeschlossen").
+    # Regen auf 1600 m Seehöhe ≠ Tal-Regen und darf den Konsens-Nenner nicht aufblähen.
+    upstream_tal = [st for st in upstream
+                    if not (TAWES_MAX_UPSTREAM_HOEHE > 0 and st.get('alt', 0) > TAWES_MAX_UPSTREAM_HOEHE)]
     reg_up = 0; r_up_mm = 0.0; r_start = {}
-    for st in upstream:
+    for st in upstream_tal:
         buf = list(TAWES_BUFFER.get(st['id'], []))
         for i in range(len(buf)-1, max(-1, len(buf)-4), -1):
             if (buf[i].get('RR') or 0) > 0.1: r_start[st['id']] = -(len(buf)-1-i); break
     # reg_up = 1 nur wenn Konsens-Schwelle erreicht – verhindert false-positive TAWES-Boost in build_alarm()
     # (vorher: reg_up=1 bei erster Station mit Regen → INCA+TAWES-Kombination auch ohne Konsens)
-    _regen_min_konsens = max(1, math.ceil(len(upstream) * TAWES_MIN_ALARM_PCT / 100))
+    _regen_min_konsens = max(1, math.ceil(len(upstream_tal) * TAWES_MIN_ALARM_PCT / 100))
     if len(r_start) >= _regen_min_konsens:
         reg_up = 1
         for sid in r_start:
@@ -932,6 +1003,11 @@ def fetch_zamg():
                 log.warning(f'[ZAMG] Warnung ohne Start/Endzeit empfangen – wird übersprungen')
                 continue
             e_ep = s_ep + 86400
+        # v0.9.70: unparsebare Startzeit (s_ep==0) NICHT als "sofort aktiv" (0 <= now <= e_ep) werten –
+        # eine eigentlich erst morgen beginnende Warnung würde sonst sofort einen Alarm-Level auslösen.
+        if s_ep == 0:
+            log.warning(f'[ZAMG] Warnung ohne parsebare Startzeit (Typ {wtype}) – wird übersprungen')
+            continue
         is_act   = s_ep <= now_ts <= e_ep
         is_soon  = not is_act and 0 < (s_ep - now_ts) <= 1800
         is_today = not is_act and not is_soon and 0 < (s_ep - now_ts) <= TAGES_HORIZONT
@@ -994,20 +1070,22 @@ def fetch_inca():
         pt_bald=255, pt_bald_name='',
         bald_regen=0, bald_hagel=0, bald_graupel=0,
         bald_sturm_30=0, bald_sturm_60=0, minuten_bis_regen=-1, regen_alarm=0,
+        fx_alarm_persist=0,
     )
     _fehler = []
     _base = 'https://dataset.api.hub.geosphere.at/v1/timeseries/forecast/nowcast-v1-15min-1km'
 
     def _req(param):
         url = f'{_base}?lat_lon={LAT:.6f}%2C{LON:.6f}&parameters={param}&output_format=geojson'
-        return fetch_json(url, f'INCA {param}')
+        # kürzeres Timeout + 1 Retry: 4 parallele Calls, Gesamt-Deadline 35s (siehe as_completed)
+        return fetch_json(url, f'INCA {param}', retries=1, timeout=12)
 
     # Alle 4 API-Calls gleichzeitig starten
     _raw = {}
     with ThreadPoolExecutor(max_workers=4) as _ex:
         _futs = {_ex.submit(_req, p): p for p in ('ff', 'fx', 'rr', 'pt')}
         try:
-            for _fut in as_completed(_futs, timeout=20):
+            for _fut in as_completed(_futs, timeout=35):
                 try:
                     _raw[_futs[_fut]] = _fut.result()
                 except Exception:
@@ -1042,6 +1120,17 @@ def fetch_inca():
                 if t <= now.timestamp() + 3600 and v > m60: m60 = v
             res['fx_max_30min'] = round(m30, 1); res['fx_max_60min'] = round(m60, 1)
             res['bald_sturm_30'] = int(m30 >= BOEN_ALARM); res['bald_sturm_60'] = int(m60 >= BOEN_ALARM)
+            # v0.9.70: Persistenz-Flag – INCA-only Wind-Alarm nur wenn ≥ 2 aufeinanderfolgende
+            # 15-Min-Schritte die Schwelle reißen (INCA-Böenprognosen springen; ein einzelner
+            # Modell-Spike ist kein belastbarer Alarm).
+            _consec = _best = 0
+            for i, ts in enumerate(ts_list[:n_steps]):
+                if i >= len(serie): break
+                if _parse_iso(ts) <= now.timestamp() + 3600 and serie[i] >= BOEN_ALARM:
+                    _consec += 1; _best = max(_best, _consec)
+                else:
+                    _consec = 0
+            res['fx_alarm_persist'] = int(_best >= 2)
         elif param == 'rr':
             serie = [round(float(v), 2) if v is not None and not (isinstance(v, float) and math.isnan(v)) else 0.0 for v in values[:n_steps]]
             res['rr_jetzt'] = serie[0] if serie else 0.0
@@ -1112,10 +1201,11 @@ def _nkm(v):  return int(float(v or 0) / 10 + 0.5) * 10  # Wind auf 10 km/h (ari
 def _nmm(v):  return int(float(v or 0) / 10 + 0.5) * 10  # Regen auf 10 mm/h (arithm. Rundung: 25→30, nicht 20!)
 def _neta(v):  # ETA-Rundung: fein bei < 60 Min (5-Min), grob bei ≥ 60 Min (15-Min) – dämpft Stationswechsel-Artefakte
     v = float(v or 0)
-    if v < 60: return max(5, int(round(v / 5) * 5))
-    return int(round(v / 15) * 15) or 15
+    # v0.9.70: arithmetische Rundung (int(x+0.5)) statt round() – kein Banker's Rounding (konsistent zu _nkm/_nmm)
+    if v < 60: return max(5, int(v / 5 + 0.5) * 5)
+    return int(v / 15 + 0.5) * 15 or 15
 
-def build_alarm(zamg, inca, tawes, prev_alarm, trend=None):
+def build_alarm(zamg, inca, tawes, prev_alarm, trend=None, tawes_fresh=True, tawes_stale=False):
     """Multi-Source Alarm-Fusion mit Konfidenz-Scoring und Trend-Eskalation.
 
     Datenschichten:
@@ -1128,7 +1218,11 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None):
       Basis: ZAMG aktiv = 40 | INCA Signal = 30 | TAWES Signal = 20
       Bonus: Trend konsistent über ≥3 Zyklen = +10…+25 (aus trend['konfidenz_bonus'])
     """
-    z = zamg or {}; i = inca or {}; t = tawes or {}
+    z = zamg or {}; i = inca or {}
+    # v0.9.70: veraltete TAWES-Daten (API-Ausfall > 2 Intervalle) NICHT für die Alarm-Berechnung
+    # verwenden – eingefrorene Messwerte (Kaskade/Sturm/Regen-Upstream) sonst Dauer-Fehlalarm.
+    # Das ungefilterte tawes-Dict wird in publish_all() separat (mit _stale-Flag) publiziert.
+    t = {} if tawes_stale else (tawes or {})
     tr = trend or {}
 
     trend_bonus   = tr.get('konfidenz_bonus', 0)
@@ -1198,32 +1292,48 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None):
 
     fx60     = i.get('fx_max_60min', 0) or 0
     iw_raw   = _fx_al(fx60)
-    tawes_wind = bool(t.get('sturm_upstream', 0) or t.get('wind_kaskade', 0))
+    fx_persist = bool(i.get('fx_alarm_persist', 0))
+    # v0.9.70: bei veralteten TAWES-Daten (API-Ausfall > 2 Intervalle) alle TAWES-Wind-Signale ignorieren
+    _t_kaskade = bool(t.get('wind_kaskade', 0)) and not tawes_stale
+    _t_sturm   = bool(t.get('sturm_upstream', 0)) and not tawes_stale
+    tawes_wind = bool(_t_kaskade or _t_sturm)
     w_up     = t.get('wind_upstream_kmh', 0) or 0
 
     if iw_raw:
         conf_w += 30
         if tawes_wind or zw:
             iw = iw_raw; wq = f'INCA+TAWES ({fx60}km/h)' if tawes_wind else f'INCA+ZAMG ({fx60}km/h)'
-        else:
+        elif fx_persist:
             iw = min(1, iw_raw); wq = f'INCA ({fx60}km/h)'
+        else:
+            # v0.9.70: INCA-only Wind-Alarm nur bei ≥ 2 aufeinanderfolgenden Prognose-Schritten
+            iw = 0; wq = f'INCA ({fx60}km/h – Einzelspitze, kein Alarm)'
+            log.debug(f'[Alarm] INCA-Wind {fx60}km/h nur ein Prognose-Schritt – kein INCA-only Alarm')
         a_w = max(a_w, iw)
     if tawes_wind: conf_w += 20
-    if t.get('sturm_upstream', 0):
+    if _t_sturm:
         tw = _fx_al(w_up) if iw_raw else min(1, _fx_al(w_up))
         if tw: a_w = max(a_w, tw); wq = wq if wq != '–' else f'TAWES_STURM ({w_up}km/h)'
     global _kaskade_konsistenz
-    if t.get('wind_kaskade', 0):
-        _kaskade_konsistenz += 1
-        _keta = t.get('wind_kaskade_eta_min', -1)
+    if tawes_stale:
+        _kaskade_konsistenz = 0
+    if _t_kaskade:
+        # v0.9.70: Konsistenz-Zähler NUR bei frischem TAWES-Abruf hochzählen – nicht auf den
+        # Zwischen-Loop-Zyklen die dasselbe gecachte tawes-Dict wiederverwenden (sonst feuerte
+        # der Alarm nach einer einzigen echten Erkennung statt nach 2 Zyklen).
+        if tawes_fresh:
+            _kaskade_konsistenz += 1
+        _keta   = t.get('wind_kaskade_eta_min', -1)
         _eta_ok = (_keta < 0 or _keta <= KASKADE_ALARM_MAX_ETA)
-        if a_w == 0 and _eta_ok and _kaskade_konsistenz >= 2:
+        # ETA unbekannt → strengeres Gate (3 statt 2 bestätigte Zyklen)
+        _need   = 2 if _keta >= 0 else 3
+        if a_w == 0 and _eta_ok and _kaskade_konsistenz >= _need:
             a_w = 1; wq = 'TAWES_KASKADE'
         elif a_w == 0:
             if not _eta_ok:
                 log.debug(f'[Alarm] Kaskade: ETA {_keta} Min > {KASKADE_ALARM_MAX_ETA} Min – Alarm unterdrückt')
             else:
-                log.debug(f'[Alarm] Kaskade: Zyklus {_kaskade_konsistenz}/2 – warte auf Bestätigung')
+                log.debug(f'[Alarm] Kaskade: Zyklus {_kaskade_konsistenz}/{_need} (frisch={tawes_fresh}) – warte auf Bestätigung')
     else:
         _kaskade_konsistenz = 0
     conf_w = min(100, conf_w + trend_bonus)
@@ -1489,22 +1599,49 @@ def load_state():
     except: pass
     return {}
 
+def _sanitize_nan(o):
+    """Ersetzt NaN/Inf rekursiv durch None – json.dump(allow_nan=False) wirft sonst
+    ValueError und die komplette State-Datei wird NICHT aktualisiert (v0.9.57–59: real
+    aufgetreten). Danach lud jeder Neustart einen veralteten alarm.gesamt."""
+    if isinstance(o, float):
+        return None if (math.isnan(o) or math.isinf(o)) else o
+    if isinstance(o, dict):
+        return {k: _sanitize_nan(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_sanitize_nan(v) for v in o]
+    return o
+
 def save_state(data):
+    tmp = STATE_FILE + '.tmp'
     try:
-        tmp = STATE_FILE + '.tmp'
-        with open(tmp, 'w', encoding='utf-8') as f: json.dump(data, f, ensure_ascii=False, indent=2, allow_nan=False)
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=2, allow_nan=False)
+        os.replace(tmp, STATE_FILE)
+        return
+    except ValueError as e:
+        log.error(f'save_state: NaN/Inf im State ({e}) – bereinige und schreibe erneut')
+    except Exception as e:
+        log.error(f'save_state Fehler (State-Datei nicht aktualisiert): {e}')
+        return
+    try:
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(_sanitize_nan(data), f, ensure_ascii=False, indent=2, allow_nan=False)
         os.replace(tmp, STATE_FILE)
     except Exception as e:
-        log.warning(f'save_state Fehler (State-Datei nicht aktualisiert): {e}')
+        log.error(f'save_state: auch nach NaN-Bereinigung fehlgeschlagen: {e}')
 
-def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=None):
-    global _prev_notif_alle, _prev_notif_alle_ts, _prev_notif_tawes, _prev_notif_tawes_ts, _prev_notif_inca, _prev_notif_inca_ts, _prev_alarm_gesamt, _prev_zusammenfassung, _last_mqtt_error_text
+def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=None, first=False):
+    global _prev_notif_alle, _prev_notif_alle_ts, _prev_notif_tawes, _prev_notif_tawes_ts, _prev_notif_inca, _prev_notif_inca_ts, _prev_alarm_gesamt, _prev_zusammenfassung, _prev_zusammenfassung_ts, _last_mqtt_error_text
     now = datetime.now().astimezone(); ts_iso = now.strftime('%d.%m.%Y %H:%M:%S'); ts_epoch = int(now.timestamp())
     publish('letzter_abruf_datum',  ts_iso); publish('letzter_abruf_epoch', ts_epoch); publish('status/last_seen', ts_epoch)
     publish('status', L['status_ok'] if status_msg == 'OK' else L['status_err'].format(v=status_msg), retain=True)
-    zamg_ok  = 1 if (zamg  and zamg.get('_api_ok'))        else 0
-    inca_ok  = 1 if (inca  and inca.get('_api_ok'))        else 0
-    tawes_ok = 1 if (tawes and tawes.get('_api_ok', True)) else 0
+    # v0.9.70: ok-Flags aus dem Fehler-Streak-Zähler (nicht aus dem _api_ok-Flag des
+    # gecachten Dicts). So sind status, status/api_fehler und status/*_ok konsistent:
+    # "Fehler" erst nach 3 aufeinanderfolgenden Fehlversuchen – ein einzelner transienter
+    # Timeout erzeugt keine Loxone-Push mehr.
+    zamg_ok  = 1 if (zamg  and _fail_streak['zamg']  < 3) else 0
+    inca_ok  = 1 if (inca  and _fail_streak['inca']  < 3) else 0
+    tawes_ok = 1 if (tawes and _fail_streak['tawes'] < 3) else 0
     publish('status/zamg_ok',         zamg_ok)
     publish('status/inca_ok',         inca_ok)
     publish('status/tawes_ok',        tawes_ok)
@@ -1512,9 +1649,9 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
     publish('status/mqtt_fehler',     _last_mqtt_error_text)   # leer = OK, sonst letzter Disconnect-Grund
     # Fehlertext für Loxone Push-Notifications (leer = alles OK)
     fehler_teile = []
-    if not zamg_ok:  fehler_teile.append('ZAMG: API-Fehler')
-    if not inca_ok:  fehler_teile.append('INCA: API-Fehler')
-    if not tawes_ok: fehler_teile.append('TAWES: API-Fehler')
+    if ZAMG_ENABLED  and not zamg_ok:  fehler_teile.append('ZAMG: API-Fehler')
+    if INCA_ENABLED  and not inca_ok:  fehler_teile.append('INCA: API-Fehler')
+    if TAWES_ENABLED and not tawes_ok: fehler_teile.append('TAWES: API-Fehler')
     publish('status/api_fehler', ' | '.join(fehler_teile), retain=True)
     publish('status/api_ok', 1 if not fehler_teile else 0)
 
@@ -1558,7 +1695,8 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
         ns = f'{tawes.get("naechste_station_name","–")} ({tawes.get("naechste_station_km",0)}km) {tawes.get("naechste_station_richtung","–")}'
         publish('tawes/naechste_station', ns)
         publish('tawes/stationen_anzahl',  len(tawes.get('alle_stationen', [])))
-        publish('tawes/api_ok', 1)
+        publish('tawes/stale', int(bool(tawes.get('_stale', 0))))
+        publish('tawes/api_ok', tawes_ok)
 
     # Alarm
     a_ges = 0; entw = 0
@@ -1604,52 +1742,68 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
         # Kein Alarm: Tageswarnung weiterleiten wenn vorhanden, sonst leer
         notif_alle = notif_tages if notif_tages else ''
 
-    # alarm/zusammenfassung: Level-Gate – nur publizieren wenn sich Alarm-Level ändert
-    # Stabiler Statustext für Loxone-Automatisierung: kein Rauschen durch ETA/km/h-Drift
+    # alarm/zusammenfassung: Level-Gate (primär) + Inhalts-Gate + 30-Min-Heartbeat (Selbstheilung).
+    # v0.9.70: Vorher NUR Level-Gate → ging der eine Publish beim Level-Wechsel verloren
+    # (MQTT kurz getrennt), blieb die retained Message für immer stehen und das Gate feuerte
+    # nie wieder. Jetzt: (a) Inhalts-Gate fängt einen verpassten Publish im nächsten Zyklus auf,
+    # (b) Heartbeat begrenzt die max. Standzeit auf 30 Min, (c) beim Daemon-Start (first)
+    # wird einmal bedingungslos publiziert um die Broker-Retained-Message zu resynchronisieren,
+    # (d) der Gate-State wird NUR bei erfolgreichem publish() fortgeschrieben.
     _now = time.time()
-    _level_changed = (a_ges != _prev_alarm_gesamt)
-    _zusf_aktuell  = (alarm or {}).get('zusammenfassung', '')
-    if _level_changed:
-        publish('alarm/zusammenfassung', _zusf_aktuell or '–')
-        if a_ges >= 1:
-            log.info(f'[Status] Level {_prev_alarm_gesamt}→{a_ges} | {_zusf_aktuell}')
+    _prev_level      = _prev_alarm_gesamt
+    _level_changed   = (a_ges != _prev_alarm_gesamt)
+    _zusf_aktuell    = (alarm or {}).get('zusammenfassung', '')
+    _content_changed = (_zusf_aktuell != _prev_zusammenfassung)
+    _zusf_heartbeat  = (_now - _prev_zusammenfassung_ts) > 1800
+    if first or _level_changed or _content_changed or _zusf_heartbeat:
+        # leerer String (kein Alarm) → löscht die retained Message im Broker
+        if publish('alarm/zusammenfassung', _zusf_aktuell or ''):
+            _prev_zusammenfassung    = _zusf_aktuell
+            _prev_zusammenfassung_ts = _now
+            _prev_alarm_gesamt       = a_ges
+            if _level_changed and a_ges >= 1:
+                log.info(f'[Status] Level {_prev_level}→{a_ges} | {_zusf_aktuell}')
+            elif _level_changed:
+                log.info(f'[Status] Alarm aufgehoben (Level {_prev_level}→0)')
         else:
-            log.info(f'[Status] Alarm aufgehoben (Level {_prev_alarm_gesamt}→0)')
-    _prev_zusammenfassung = _zusf_aktuell
-    _prev_alarm_gesamt    = a_ges
+            log.warning('[Status] alarm/zusammenfassung Publish fehlgeschlagen – Gate-State nicht fortgeschrieben, Retry im nächsten Zyklus')
+    else:
+        _prev_alarm_gesamt = a_ges   # Level unverändert: State nachziehen, kein Publish nötig
 
-    # notification/alle: Level-Wechsel → sofort; sonst 30-Min-Heartbeat
+    # notification/alle: Level-Wechsel / first → sofort; sonst 30-Min-Heartbeat.
     # Textänderungen bei GLEICHEM Level (ETA-Drift, Richtungswechsel W→WNW) feuern NICHT –
     # das verhindert Spam bei instabilen Kaskaden-ETAs oder Stationswechsel-Artefakten.
-    # Der Heartbeat liefert alle 30 Min den aktuellen Status (inkl. aktueller ETA).
+    # v0.9.70: _prev_* wird nur bei erfolgreichem publish() gesetzt (sonst Heartbeat-Uhr-Reset trotz verlorenem Publish).
     _heartbeat = (_now - _prev_notif_alle_ts) > 1800
-    if _level_changed or _heartbeat:
-        publish('notification/alle', notif_alle)
-        if _level_changed:
-            log.info(f'[Notification] Level-Wechsel | {notif_alle}')
+    if first or _level_changed or _heartbeat:
+        if publish('notification/alle', notif_alle):
+            _prev_notif_alle    = notif_alle
+            _prev_notif_alle_ts = _now
+            if _level_changed:
+                log.info(f'[Notification] Level-Wechsel | {notif_alle}')
+            else:
+                log.debug(f'[Notification] Heartbeat | {notif_alle}')
         else:
-            log.debug(f'[Notification] Heartbeat | {notif_alle}')
-        _prev_notif_alle    = notif_alle
-        _prev_notif_alle_ts = _now
+            log.warning('[Notification] notification/alle Publish fehlgeschlagen – Retry im nächsten Zyklus')
 
     # notification/tawes + notification/inca: Inhalts-Gate + 30-Min-Mindestabstand bei gleichem Level.
     # Verhindert Notification-Spam durch ETA-Drift oder Stationswechsel-Artefakte.
     # Ausnahmen: sofort publishen bei Level-Wechsel ODER leerem Text (Entwarnung/Löschen).
     _DETAIL_MIN = 1800  # 30 Minuten
-    _tawes_ok = _level_changed or not nt_tawes or (_now - _prev_notif_tawes_ts) > _DETAIL_MIN
-    if nt_tawes != _prev_notif_tawes:
+    _tawes_ok = first or _level_changed or not nt_tawes or (_now - _prev_notif_tawes_ts) > _DETAIL_MIN
+    if nt_tawes != _prev_notif_tawes or first:
         if _tawes_ok:
-            publish('notification/tawes', nt_tawes or '')
-            _prev_notif_tawes    = nt_tawes
-            _prev_notif_tawes_ts = _now
+            if publish('notification/tawes', nt_tawes or ''):   # v0.9.70: State nur bei Publish-Erfolg fortschreiben
+                _prev_notif_tawes    = nt_tawes
+                _prev_notif_tawes_ts = _now
         else:
             log.debug(f'[Notification/TAWES] Throttled (< 30 Min bei Level {a_ges}) | {nt_tawes[:80] if nt_tawes else "leer"}')
-    _inca_ok = _level_changed or not nt_inca or (_now - _prev_notif_inca_ts) > _DETAIL_MIN
-    if nt_inca != _prev_notif_inca:
+    _inca_ok = first or _level_changed or not nt_inca or (_now - _prev_notif_inca_ts) > _DETAIL_MIN
+    if nt_inca != _prev_notif_inca or first:
         if _inca_ok:
-            publish('notification/inca', nt_inca or '')
-            _prev_notif_inca    = nt_inca
-            _prev_notif_inca_ts = _now
+            if publish('notification/inca', nt_inca or ''):
+                _prev_notif_inca    = nt_inca
+                _prev_notif_inca_ts = _now
         else:
             log.debug(f'[Notification/INCA] Throttled (< 30 Min bei Level {a_ges}) | {nt_inca[:80] if nt_inca else "leer"}')
 
@@ -1816,14 +1970,16 @@ def run():
     # beim Neustart entsteht (analog zur _prev_alarm_gesamt-Wiederherstellung in v0.9.49)
     _saved_wq = (st.get('alarm') or {}).get('wind_quelle', '')
     if _saved_ges >= 1 and _saved_wq == 'TAWES_KASKADE':
-        _kaskade_konsistenz = 2
-        log.info('Kaskade-Gate: wind_quelle=TAWES_KASKADE aus State geladen – Konsistenz-Zähler auf 2 gesetzt')
+        # v0.9.70: auf 1 statt 2 setzen – nach Neustart eine frische Bestätigung verlangen
+        # (verhindert dass ein Neustart einen bereits ausgelaufenen Kaskade-Alarm re-armt).
+        _kaskade_konsistenz = 1
+        log.info('Kaskade-Gate: wind_quelle=TAWES_KASKADE aus State geladen – Konsistenz-Zähler auf 1 gesetzt (eine frische Bestätigung nötig)')
 
     # Initiale MQTT-Verbindung
     if not mqtt_connect():
-        log.warning('MQTT: Startverbindung fehlgeschlagen – Daemon läuft weiter, Reconnect folgt im nächsten Zyklus')
+        log.warning('MQTT: Startverbindung fehlgeschlagen – Daemon läuft weiter, aktiver Reconnect folgt im Main-Loop')
 
-    global _first_disco_time, _last_hard_reset
+    global _first_disco_time, _last_hard_reset, _last_connect_retry
     first = True; last_zamg = 0; last_inca = 0; last_tawes = 0
     zamg = {}; inca = {}; tawes = st.get('tawes', {}); prev_alarm = st.get('alarm', {})
 
@@ -1843,25 +1999,40 @@ def run():
                     f'({_mqtt_reconnect_count} Reconnects) – '
                     f'Daemon beendet sich, Watchdog startet sauber neu'
                 )
-                try: os.remove(PID_FILE)
-                except: pass
+                # v0.9.70: PID-Datei NICHT löschen! Der Watchdog-Cron prüft `[ -f PIDFILE ] && ! kill -0`.
+                # Löschten wir sie hier, wäre die Guard-Bedingung false → Watchdog würde NICHT neu starten
+                # (genau der Fall für den das Self-Healing gebaut wurde). Stale PID-Datei lassen → kill -0
+                # schlägt fehl → Watchdog räumt selbst auf und startet neu.
                 sys.exit(2)
 
             if not _mqtt_connected.is_set():
                 elapsed_disco = now - _disconnect_since if _disconnect_since > 0 else 0
-                log.info(f'MQTT: Warte auf Verbindung (seit {elapsed_disco:.0f}s getrennt, '
-                         f'RC=7-Serie seit {total_disco:.0f}s, Reconnects: {_mqtt_reconnect_count})')
-                # Hard-Reset erst nach 600s Disconnect UND Cooldown 900s:
-                # paho versucht selbst mit Backoff 30→300s zu reconnecten – wir greifen
-                # nur ein wenn paho sich in einem Zombie-Zustand befindet (sehr selten).
-                if elapsed_disco > 600 and (now - _last_hard_reset) > 900:
-                    log.warning(f'MQTT: {elapsed_disco/60:.1f}min getrennt – Hard Reset')
-                    _last_hard_reset = now
-                    mqtt_connect()
+                if _mqtt_connect_time == 0.0:
+                    # K2: Der Erst-Connect ist fehlgeschlagen (Broker beim Systemstart noch nicht
+                    # erreichbar). paho's loop_start() läuft dann NICHT → es gibt keinen Auto-Reconnect.
+                    # Deshalb hier aktiv erneut versuchen (Cooldown 60s gegen Dauerschleife).
+                    if (now - _last_connect_retry) > 60:
+                        _last_connect_retry = now
+                        log.warning('MQTT: noch nie verbunden – aktiver Verbindungsversuch')
+                        mqtt_connect()
+                else:
+                    log.info(f'MQTT: Warte auf Verbindung (seit {elapsed_disco:.0f}s getrennt, '
+                             f'RC=7-Serie seit {total_disco:.0f}s, Reconnects: {_mqtt_reconnect_count})')
+                    # Hard-Reset erst nach 600s Disconnect UND Cooldown 900s:
+                    # paho versucht selbst mit Backoff 30→300s zu reconnecten – wir greifen
+                    # nur ein wenn paho sich in einem Zombie-Zustand befindet (sehr selten).
+                    if elapsed_disco > 600 and (now - _last_hard_reset) > 900:
+                        log.warning(f'MQTT: {elapsed_disco/60:.1f}min getrennt – Hard Reset')
+                        _last_hard_reset = now
+                        mqtt_connect()
             else:
-                # Verbunden: nach 120s Stabilität Disco-Serie als beendet markieren
+                # Verbunden: nach 120s Stabilität UND mind. einem erfolgreichen Publish seit
+                # Beginn der Disconnect-Serie die Serie als beendet markieren (v0.9.70: vorher
+                # reichte reine Verbindungszeit → bei flatterndem Broker wurde nie zurückgesetzt
+                # und nach 600s griff unnötig sys.exit(2)).
                 stable_for = now - _mqtt_connect_time if _mqtt_connect_time > 0 else 0
-                if _first_disco_time > 0 and stable_for > 120:
+                _publish_seit_disco = _last_successful_publish > _first_disco_time
+                if _first_disco_time > 0 and stable_for > 120 and _publish_seit_disco:
                     log.info(
                         f'MQTT: {stable_for:.0f}s stabil – RC=7-Serie beendet '
                         f'(Dauer {total_disco:.0f}s, {_mqtt_reconnect_count} Reconnects)'
@@ -1880,33 +2051,64 @@ def run():
                     mqtt_connect()
 
             status = 'OK'
+            _api_fehler = []   # gefüllt erst ab 3 aufeinanderfolgenden Fehlversuchen pro Quelle
+            zamg_fresh = inca_fresh = tawes_fresh = False
+
+            def _quelle_fehler(q):
+                _fail_streak[q] += 1
+                if _fail_streak[q] >= 3:
+                    _api_fehler.append(f'{q.upper()} API Fehler')
 
             # ZAMG – konfiguriertes Intervall (Standard: INTERVAL, min 60s)
             if ZAMG_ENABLED and (first or now - last_zamg >= ZAMG_INTERVAL):
                 try:
                     new_z = fetch_zamg()
-                    if new_z and new_z.get('_api_ok'): zamg = new_z; last_zamg = now
-                    elif not new_z: status = 'ZAMG API Fehler'
-                except Exception: log.error(f'ZAMG Fehler: {traceback.format_exc()}')
+                    if new_z and new_z.get('_api_ok'):
+                        zamg = new_z; last_zamg = now; zamg_fresh = True; _fail_streak['zamg'] = 0
+                    else:
+                        _quelle_fehler('zamg')
+                except Exception:
+                    log.error(f'ZAMG Fehler: {traceback.format_exc()}'); _quelle_fehler('zamg')
 
             # INCA – konfiguriertes Intervall (Standard: INTERVAL, min 60s)
             if INCA_ENABLED and (first or now - last_inca >= INCA_INTERVAL):
                 try:
                     new_i = fetch_inca()
-                    if new_i and new_i.get('_api_ok'): inca = new_i; last_inca = now
-                    elif not new_i and status == 'OK': status = 'INCA API Fehler'
-                except Exception: log.error(f'INCA Fehler: {traceback.format_exc()}')
+                    if new_i and new_i.get('_api_ok'):
+                        inca = new_i; last_inca = now; inca_fresh = True; _fail_streak['inca'] = 0
+                    else:
+                        _quelle_fehler('inca')
+                except Exception:
+                    log.error(f'INCA Fehler: {traceback.format_exc()}'); _quelle_fehler('inca')
 
             # TAWES – konfiguriertes Intervall (Standard: 480s, min 120s)
             if TAWES_ENABLED and (first or now - last_tawes >= TAWES_INTERVAL):
                 try:
                     new_t = correlate_tawes(initial_history=first)
-                    if new_t.get('_api_ok', True): tawes = new_t; last_tawes = now
-                    elif status == 'OK': status = 'TAWES API Fehler'
-                except Exception: log.error(f'TAWES Fehler: {traceback.format_exc()}')
+                    if new_t.get('_api_ok', True):
+                        tawes = new_t; last_tawes = now; tawes_fresh = True; _fail_streak['tawes'] = 0
+                    else:
+                        _quelle_fehler('tawes')
+                except Exception:
+                    log.error(f'TAWES Fehler: {traceback.format_exc()}'); _quelle_fehler('tawes')
 
-            # Trend-Engine: aktuellen Zyklus einbuchen + Analyse
-            _add_trend(inca or None, tawes or None)
+            if _api_fehler:
+                status = ' | '.join(_api_fehler)
+
+            # TAWES-Daten veraltet? (API seit > 2 Intervallen kein frisches Ergebnis, ODER
+            # noch kein einziger erfolgreicher Abruf in diesem Daemon-Lauf → aus state.json
+            # restaurierte tawes-Daten sind von unbekanntem Alter).
+            # → transiente Signale (Kaskade, sturm_upstream) in build_alarm() ignorieren.
+            tawes_stale = bool(TAWES_ENABLED and tawes and
+                               (last_tawes == 0 or (now - last_tawes) > 2 * TAWES_INTERVAL))
+            if isinstance(tawes, dict):
+                tawes['_stale'] = tawes_stale
+
+            # Trend-Engine: nur einbuchen wenn mindestens eine Quelle in diesem Zyklus frisch war
+            # (v0.9.70: sonst wurden auf den Zwischen-Zyklen gecachte Werte doppelt gezählt →
+            #  Slope/Konsistenz/konfidenz_bonus durch Duplikate verzerrt).
+            if first or zamg_fresh or inca_fresh or tawes_fresh:
+                _add_trend(inca or None, tawes or None)
             trend = _analyse_trend()
             if len(_TREND_HISTORY) >= 3 and (trend.get('regen_trend') != 'unbekannt' or trend.get('wind_trend') != 'unbekannt'):
                 log.debug(f'Trend | Regen: {trend["regen_trend"]} (slope={trend["rr_slope"]}) '
@@ -1914,8 +2116,9 @@ def run():
                           f'| ETA korr.: {trend["eta_korrigiert"]}min | Bonus: +{trend["konfidenz_bonus"]}')
 
             # Alarm aggregieren und publizieren
-            alarm = build_alarm(zamg or None, inca or None, tawes or None, prev_alarm, trend=trend)
-            publish_all(status, tawes or None, zamg or None, inca or None, alarm, prev_alarm)
+            alarm = build_alarm(zamg or None, inca or None, tawes or None, prev_alarm, trend=trend,
+                                tawes_fresh=tawes_fresh, tawes_stale=tawes_stale)
+            publish_all(status, tawes or None, zamg or None, inca or None, alarm, prev_alarm, first=first)
             prev_alarm = alarm
             first = False
 

@@ -1,6 +1,8 @@
 # Unwetter4Lox
 
-**LoxBerry-Plugin für automatische Unwettererkennung und Wetterautomatisierung. Version 0.9.65**
+**LoxBerry-Plugin für automatische Unwettererkennung und Wetterautomatisierung.**
+
+> Die installierte Version steht in der Plugin-Oberfläche (Kopfzeile) und im LoxBerry Plugin-Manager. Änderungen pro Release: siehe `CHANGELOG.md`.
 
 Unwetter4Lox kombiniert drei offizielle österreichische Wetterdatenquellen der GeoSphere Austria und berechnet daraus einen einheitlichen Alarmstatus mit bis zu 30 Minuten Vorlaufzeit. Alle Daten werden via MQTT an den Loxone Miniserver geliefert – ein einziger Wert pro Kategorie reicht für zuverlässige Automatisierungen.
 
@@ -60,7 +62,7 @@ Das Plugin fragt alle TAWES-Stationen im einstellbaren Umkreis (Standard: 120 km
 
 - **Upstream-Erkennung:** Welche Stationen liegen in der Windrichtung (konfigurierbarer Halbwinkel, Standard ±45°)? Das Wetter kommt von dort.
 - **Wind-Konsens:** Mindestens 30% der Upstream-Tal-Stationen (absolut mind. 2) müssen Böen ≥ BOEN_ALARM melden. Eine einzelne Station löst nie `alarm/wind` aus. Alpine Stationen (> konfigurierte Seehöhe) werden ausgeschlossen.
-- **Wind-Kaskade:** Erkennt zeitlich gestaffelte Böen upstream (Station weit weg zuerst, dann näher). Mindestens 2 Upstream-Tal-Stationen (keine alpinen) müssen den Böenanstieg zeigen. Gibt Stufe 1 als Vorwarnung – auch ohne Konsens-Bestätigung.
+- **Wind-Kaskade:** Erkennt zeitlich gestaffelte Böen upstream (Station weit weg zuerst, dann näher). Mindestens 2 Upstream-Tal-Stationen (keine alpinen) müssen den Böenanstieg zeigen, und das über **mindestens 2 aufeinanderfolgende frische TAWES-Abrufe** (~16 Minuten) – Einzeldetektionen (Messartefakte) lösen keinen Alarm aus. Bei nicht berechenbarer Ankunftszeit sind 3 Bestätigungen nötig. Sind die TAWES-Daten veraltet (API-Ausfall), wird die Kaskade ignoriert. Gibt Stufe 1 als Vorwarnung – auch ohne Konsens-Bestätigung.
 - **Regen upstream:** Wenn Upstream-Stationen Regen melden (nur letzte 30 Min.), bestätigt das den INCA-Nowcast. Alpine Stationen werden hier bewusst einbezogen – Regen auf einem Berggipfel in Windrichtung ist ein valides Vorwarnsignal.
 - **Physik-ETA:** Entfernung der nächsten Upstream-Station mit Regen geteilt durch Windgeschwindigkeit = physikalische Ankunftszeit. Vollständig unabhängig vom INCA-Modell.
 - **Lokal-Regen:** Regen innerhalb des konfigurierten Lokal-Umkreises (Standard: 25 km), unabhängig von der Windrichtung. Alpine Stationen ausgeschlossen – Bergregen gilt nicht als lokaler Regen im Tal.
@@ -295,7 +297,8 @@ Standard-Präfix: `unwetter/` (in den Einstellungen änderbar). Alle Topics werd
 | `tawes/gewitter_signal` | Reserviert – Blitzortung-Integration geplant | immer `0` |
 | `tawes/naechste_station` | Nächste Upstream-Station (Name, km, Richtung) | z.B. `WELS (22km) NW` |
 | `tawes/stationen_anzahl` | Anzahl aller bekannten Stationen im Umkreis | Ganzzahl |
-| `tawes/api_ok` | Letzter TAWES-Abruf erfolgreich | `0` / `1` |
+| `tawes/api_ok` | Letzter TAWES-Abruf erfolgreich (0 erst nach 3 Fehlversuchen in Folge) | `0` / `1` |
+| `tawes/stale` | TAWES-Daten veraltet (API-Ausfall) – Wind-/Regen-Signale werden dann für die Alarm-Berechnung ignoriert | `0` / `1` |
 | `tawes/letztes_update` | Zeitstempel letzter TAWES-Abruf | Datum/Uhrzeit |
 
 ### Notifications (notification/)
@@ -314,11 +317,15 @@ Textmeldungen für Push-Benachrichtigungen – in Alltagssprache, auch ohne Mete
 
 Bei `alarm/gesamt = 0` enthält `notification/alle` den Tageswarnung-Text oder ist leer.
 
-**Spam-Schutz – zwei getrennte Gate-Mechanismen:**
+**Spam-Schutz – gestaffelte Gate-Mechanismen:**
 
-- **`alarm/zusammenfassung` – Level-Gate:** Wird nur neu veröffentlicht wenn sich `alarm/gesamt` ändert (z. B. 0→1, 1→2 oder zurück). Der Topic bleibt innerhalb des gleichen Levels stabil – ideal für Loxone-Automatisierungen die auf Zustandswechsel triggern. ETA-Drift, km/h-Schwankungen oder Sub-Alarm-Textänderungen innerhalb desselben Levels lösen keinen neuen Publish aus.
+- **`alarm/zusammenfassung`:** Primär ein **Level-Gate** – neu veröffentlicht wenn sich `alarm/gesamt` ändert (0→1, 1→2, zurück). Der Topic bleibt innerhalb des gleichen Levels stabil – ideal für Loxone-Automatisierungen die auf Zustandswechsel triggern. Zusätzlich als Selbstheilung: ein **Inhalts-Gate** (fängt einen bei kurzem MQTT-Ausfall verpassten Publish im nächsten Zyklus auf) und ein **30-Minuten-Heartbeat** (begrenzt die maximale Standzeit). Beim Daemon-Start wird der Topic einmal neu gesendet, damit die im Broker gespeicherte Meldung immer zum tatsächlichen Alarm passt. Bei `alarm/gesamt = 0` wird eine leere Meldung gesendet (löscht die gespeicherte Meldung).
 
-- **`notification/alle`, `notification/tawes`, `notification/inca` – Inhalts-Gate:** Eine neue Meldung wird gesendet wenn sich der **Inhalt** des Textes ändert – unabhängig vom Alarm-Level. Die Notification-Texte runden Messwerte auf gröbere Stufen (Wind: 10 km/h, Regen: 10 mm/h, ETA: 5 Min.), sodass kleine Messschwankungen die Formulierung nicht ändern und damit keinen Publish auslösen. `notification/alle` hat zusätzlich einen 30-Minuten-Heartbeat-Publish (MQTT-Reconnect-Robustheit).
+- **`notification/alle`:** Level-Gate + 30-Minuten-Heartbeat + Neu-Send beim Daemon-Start. Textänderungen bei gleichem Level (ETA-Drift, Windrichtungswechsel) lösen keinen Publish aus.
+
+- **`notification/tawes`, `notification/inca`:** Inhalts-Gate mit 30-Minuten-Mindestabstand bei gleichem Level. Die Texte runden Messwerte grob (Wind: 10 km/h, Regen: 10 mm/h, ETA: 5 Min.), sodass kleine Messschwankungen die Formulierung nicht ändern.
+
+- **Grundsatz:** Der zu einem Topic gehörende Merker wird nur fortgeschrieben wenn die Veröffentlichung tatsächlich erfolgreich war – ein bei getrenntem Broker verlorener Publish wird im nächsten Zyklus wiederholt.
 
 ---
 
@@ -438,17 +445,21 @@ Nachricht: notification/alle
 
 ### Daemon-Betrieb & Zuverlässigkeit
 
-**Autostart nach Reboot:** Der Daemon startet automatisch 120 Sekunden nach dem Systemstart (Verzögerung damit der MQTT-Broker bereits läuft). Eingerichtet via `/etc/cron.d/unwetter4lox` (root-owned, überlebt Plugin-Updates).
+**Aktiviert / Deaktiviert:** Ein Merker (`data/plugins/unwetter4lox/daemon.enabled`) hält fest ob das Plugin laufen soll. „Start" im Web-UI setzt ihn, „Stop" entfernt ihn. Autostart nach Reboot, täglicher Neustart und beide Watchdogs prüfen diesen Merker zuerst – ein bewusst gestopptes Plugin wird also **nicht** ungefragt wieder gestartet (auch nicht nach einem Reboot). Ein Plugin-Update startet den Daemon wieder (das ist eine bewusste Aktion).
 
-**Täglicher Neustart:** Täglich um 03:00 Uhr wird der Daemon automatisch neu gestartet. Dank Log-Rotation (max. 10 MB pro Datei, 3 Backups) ist ein täglicher Neustart nicht mehr zwingend erforderlich – er bleibt als Sicherheitsnetz aktiv.
+**Autostart nach Reboot:** Ist das Plugin aktiviert, startet der Daemon automatisch 120 Sekunden nach dem Systemstart (Verzögerung damit der MQTT-Broker bereits läuft). Sollte der Broker beim Start noch nicht erreichbar sein, wiederholt der Daemon den Verbindungsaufbau selbstständig. Eingerichtet via `/etc/cron.d/unwetter4lox` (root-owned, überlebt Plugin-Updates).
 
-**Watchdog (alle 5 min):** Ein Cron-Job prüft ob der Daemon noch läuft. Bei einem Absturz wird nur die PID-Datei gelöscht (nicht `state.json` – der gespeicherte Alarmzustand bleibt erhalten), dann wartet der Watchdog 15 Sekunden und prüft via `pgrep` ob der Prozess wirklich fehlt, bevor er neu startet.
+**Täglicher Neustart:** Täglich um 03:00 Uhr wird der Daemon neu gestartet (als `restart`, damit ein vorübergehend nicht erreichbarer Broker den Daemon nicht ausschalten kann).
+
+**Watchdog (alle 5 min):** Zwei Cron-Jobs überwachen den Daemon. Der **Liveness-Watchdog** prüft via `pgrep` ob der Prozess läuft – fehlt er, wird nach 15 Sekunden Wartezeit + Doppelprüfung neu gestartet (`state.json` bleibt dabei erhalten – der gespeicherte Alarmzustand geht nicht verloren). Der **Hänge-Watchdog** startet den Daemon neu wenn der Prozess zwar läuft, aber `state.json` seit über 20 Minuten nicht mehr aktualisiert wurde (hängender Loop).
 
 **Log-Historie:** Bei jedem Daemon-Start wird eine neue Log-Datei angelegt (Zeitstempel im Dateinamen). Im Log-Tab sind alle vergangenen Sitzungen der letzten 7 Tage auswählbar – so gehen Logs bei einem Neustart nicht verloren.
 
-**MQTT-Robustheit:** paho-mqtt `loop_start()` + `reconnect_delay_set(30s, 300s)` sorgen für automatische Wiederverbindung mit sanftem Exponential-Backoff (kein Reconnect-Sturm bei Broker-Ausfall). Der Daemon registriert sich im Broker unter dem lesbaren Namen `Unwetter4Lox-{hostname}` (sichtbar in MQTT Explorer, `ss -tp` und `ps`). keepalive=120s erkennt zombie TCP-Verbindungen automatisch ohne manuelle Eingriffe. Ein Hard-Reset greift nur wenn die Verbindung länger als 10 Minuten unterbrochen ist.
+**MQTT-Robustheit:** paho-mqtt `loop_start()` + `reconnect_delay_set(30s, 300s)` sorgen für automatische Wiederverbindung mit sanftem Exponential-Backoff (kein Reconnect-Sturm bei Broker-Ausfall). Der Daemon registriert sich im Broker unter dem lesbaren Namen `Unwetter4Lox-{hostname}` (sichtbar in MQTT Explorer, `ss -tp` und `ps`). keepalive=120s erkennt zombie TCP-Verbindungen automatisch. Ein Hard-Reset greift nur wenn die Verbindung länger als 10 Minuten unterbrochen ist. Der Merker eines Status-Topics wird nur fortgeschrieben wenn die Veröffentlichung erfolgreich war – geht ein Publish bei kurzem Verbindungsabriss verloren, wird er im nächsten Zyklus wiederholt.
 
-**INCA Parallel-Abruf:** Die 4 INCA API-Parameter (ff, fx, rr, pt) werden gleichzeitig abgerufen. Bei API-Timeouts dauert ein Zyklus maximal ~15 Sekunden.
+**API-Fehler-Toleranz:** Ein einzelner Timeout oder Serverfehler bei GeoSphere/ZAMG löst noch keine Fehlermeldung aus – der Abruf wird 1–2× wiederholt, und `Status` meldet einen API-Fehler erst nach drei erfolglosen Versuchen in Folge. Bis dahin werden die zuletzt erfolgreich abgerufenen Daten weiterverwendet.
+
+**INCA Parallel-Abruf:** Die 4 INCA API-Parameter (ff, fx, rr, pt) werden gleichzeitig abgerufen.
 
 ### TAWES – So funktioniert es
 
@@ -484,7 +495,7 @@ Bei einem ETA-Signal (Regen kommt in X Minuten laut INCA) und gleichzeitiger TAW
 Wenn nur INCA ein Signal zeigt (keine TAWES-Bestätigung, keine ZAMG-Warnung) ist die Konfidenz naturgemäß niedrig. Das ist das System das korrekt funktioniert – einzelne Quellen werden skeptisch behandelt.
 
 **Warum löst eine einzelne Wetterstation einen Wind-Alarm aus?**
-Prüfe `alarm/wind_quelle`. Wenn dort `INCA (Xkm/h)` steht, kommt der Alarm vom Nowcast-Modell – das braucht keinen Stations-Konsens. Wenn es `TAWES_STURM` ist: TAWES benötigt mind. 2 Stationen und 30% der Upstream-Stationen. Wenn es `TAWES_KASKADE` ist: Die Kaskaden-Vorwarnung benötigt ebenfalls mind. 2 Upstream-Stationen mit nachweislichem Böenanstieg (+15%).
+Prüfe `alarm/wind_quelle`. Wenn dort `INCA (Xkm/h)` steht, kommt der Alarm vom Nowcast-Modell – das braucht keinen Stations-Konsens, aber die Prognose muss über mindestens 2 aufeinanderfolgende 15-Minuten-Schritte über der Schwelle liegen (ein einzelner Modell-Ausreißer löst keinen Alarm aus). Wenn es `TAWES_STURM` ist: TAWES benötigt mind. 2 Stationen und 30% der Upstream-Stationen. Wenn es `TAWES_KASKADE` ist: Die Kaskaden-Vorwarnung benötigt mind. 2 Upstream-Stationen mit nachweislichem Böenanstieg (+15%) über mind. 2 aufeinanderfolgende frische TAWES-Abrufe.
 
 **Regen-Alarm obwohl kein Regen sichtbar?**
 Prüfe `alarm/regen_quelle`. `TAWES_LOK (Station 12km ...)` bedeutet eine Station im Lokal-Umkreis hat Regen gemeldet. Lokal-Umkreis in den Einstellungen verkleinern oder REGEN_ALARM erhöhen.

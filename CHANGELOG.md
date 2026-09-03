@@ -5,6 +5,60 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.70] – 2026-08-29
+
+Ergebnis eines Multi-Agenten-Audits (Gate-Logik, Alarm-Logik, Plugin-Infrastruktur).
+
+### Behoben – `alarm/zusammenfassung` / `notification/alle` hingen dauerhaft auf altem Text
+- **KRITISCH: verlorener Publish beim Alarm-Abfall wedgte das Level-Gate für immer.** `alarm/zusammenfassung` wurde nur bei Level-Wechsel publiziert. Ging genau dieser eine Publish verloren (MQTT im Moment des Wechsels kurz getrennt – im Plugin bekanntlich häufig), blieb die alte retained Message stehen und das Gate feuerte nie wieder (`0 == 0`), während `alarm/gesamt` korrekt 0 zeigte. `publish()` gibt bei getrenntem Broker still `False` zurück – der Rückgabewert wurde ignoriert und `_prev_alarm_gesamt` trotzdem fortgeschrieben. Fix:
+  - Gate-State (`_prev_alarm_gesamt`, `_prev_zusammenfassung`, `_prev_notif_*`) wird **nur bei erfolgreichem `publish()`** fortgeschrieben – sonst Retry im nächsten Zyklus.
+  - `alarm/zusammenfassung` hat jetzt neben dem Level-Gate ein **Inhalts-Gate** (Textänderung → Publish) und einen **30-Min-Heartbeat** als Selbstheilung.
+  - Beim Daemon-Start wird `alarm/zusammenfassung` + `notification/alle` **einmal bedingungslos** publiziert (Resync der Broker-Retained-Message – heilt einen bestehenden Hänger nach jedem Neustart/Watchdog/03:00).
+  - Bei `alarm == 0` wird ein leerer String gesendet (löscht die retained Message) statt `'–'`.
+- **`status/mqtt_fehler` blieb nach dem ersten MQTT-Blip dauerhaft gesetzt.** Der Fehlertext wurde nur bei einem *sauberen* Disconnect geleert (praktisch nur beim Herunterfahren). Fix: `_on_connect()` leert den Text bei jedem erfolgreichen (Re-)Connect.
+- **`save_state()` starb komplett bei einem einzigen `NaN`/`Inf` im State** (nur `log.warning`) → veralteter `alarm.gesamt` wurde bei jedem Neustart restauriert. Fix: NaN/Inf werden rekursiv zu `null` bereinigt, Fehler wird als `<ERR>` geloggt.
+
+### Behoben – Falsch-Positive Wind-/Böen-Alarme ("Böen die nie eintreten")
+- **KRITISCH: das v0.9.69-Konsistenz-Gate war praktisch wirkungslos.** `_kaskade_konsistenz` zählte in *jedem* Loop-Zyklus (300 s) hoch, obwohl TAWES nur alle 480 s frisch abgerufen wird – auf den Zwischenzyklen wurde dasselbe gecachte `tawes`-Dict erneut gezählt. Ein Kaskaden-Alarm feuerte damit nach **einer einzigen** echten Erkennung; bei TAWES-Ausfall zählte der Zähler unbegrenzt weiter. Fix: `_kaskade_konsistenz` wird nur bei **frisch abgerufenen** TAWES-Daten verändert (`tawes_fresh`).
+- **Veraltete TAWES-Daten (API-Ausfall) hielten `wind_kaskade`/`sturm_upstream` unbegrenzt aktiv.** Fix: sind die TAWES-Daten älter als 2 Abruf-Intervalle (oder aus `state.json` restauriert und noch nie frisch geladen), werden alle TAWES-Signale in `build_alarm()` ignoriert (`tawes/stale`-Topic + UI-Anzeige).
+- **`_dv()` servierte bis zu 30–40 Min alte Böenwerte als "aktuell"** – auch für die Alarm-Berechnung. Fix: Puffer-Fallback für RR/FF/FFX auf max. 15 Min Alter begrenzt.
+- **`fetch_tawes_data()` übernahm verspätet gemeldete Stationswerte** (20–60 Min alt) als aktuelle Messung. Fix: Datenpunkte älter als 30 Min werden verworfen.
+- **Wind-Kaskade "+15 %-Anstieg" durch Messlücken trivial erfüllbar** (`None → 0` machte die Baseline künstlich klein). Fix: `None`-Werte werden herausgefiltert, mind. 2 gültige Vergleichspunkte nötig.
+- **INCA-only Wind-Alarm aus einem einzelnen Prognose-Spike.** Fix: INCA-only Stufe 1 nur noch wenn ≥ 2 aufeinanderfolgende 15-Min-Schritte die Schwelle reißen (`fx_alarm_persist`).
+- **Kaskade-Neustart re-armte den Alarm sofort** (`_kaskade_konsistenz` auf 2 gesetzt). Fix: auf 1 – eine frische Bestätigung nötig.
+- **Kaskade mit unbekannter ETA (`-1`) umging das Gate zu leicht.** Fix: strengeres Konsistenz-Gate (3 statt 2 Zyklen) wenn keine ETA berechenbar.
+- **Alpine Stationen flossen entgegen der Doku in den Regen-Upstream-Konsens.** Fix: Alpin-Filter auch im Regen-Konsens (Nenner = Tal-Stationen).
+
+### Behoben – sporadische API-Fehlermeldungen
+- **Ein einzelner Timeout/5xx → sofort `status = "API Fehler"`.** Fix: `fetch_json()` macht 1–2 Retries mit Backoff bei Timeout/5xx/429; `status` (und `status/*_ok`, `status/api_fehler`) meldet "Fehler" erst nach **3 aufeinanderfolgenden** Fehlversuchen pro Quelle. Timeout gesplittet (ZAMG/TAWES 22 s + 2 Retries, INCA 12 s + 1 Retry bei 35 s Gesamt-Deadline).
+- **`status`, `status/api_fehler` und `status/*_ok` widersprachen sich** (Ist-Zyklus vs. Altdaten-Flag). Fix: alle drei aus derselben Fehler-Streak-Quelle; deaktivierte Quellen melden keinen Fehler mehr.
+- **`correlate_tawes()` verstummte lautlos** (`{}` statt `{'_api_ok': False}`) wenn die Stationsliste nicht ladbar war. Fix: meldet jetzt sauber einen API-Fehler.
+- **ZAMG-Warnung mit unparsebarer Startzeit wurde als "sofort aktiv" gewertet** → Fehlalarm. Fix: solche Warnungen werden übersprungen.
+- **Trend-Engine zählte Zwischenzyklen doppelt** (gecachte Werte) → Slope/Konfidenz-Bonus verzerrt. Fix: `_add_trend()` nur bei mindestens einer frisch abgerufenen Quelle.
+- **`eta_korrigiert` extrapolierte auf 0 ("Regen jetzt")** obwohl INCA noch 40 Min sagte. Fix: nicht unter die Hälfte des INCA-Rohwerts.
+- `_neta()`: arithmetische Rundung statt Banker's Rounding (konsistent zu `_nkm`/`_nmm`).
+
+### Behoben – Restart-Zuverlässigkeit / Plugin-Infrastruktur
+- **KRITISCH: `sys.exit(2)` (RC=7-Self-Healing) löschte die PID-Datei → der Watchdog startete NICHT neu** (Guard war `[ -f PIDFILE ]`). Downtime bis zu 24 h statt der behaupteten ~20 Min. Fix: PID-Datei wird bei `sys.exit(2)` **nicht** mehr gelöscht (stale PID → `kill -0` schlägt fehl → Watchdog greift). Watchdog prüft ohnehin zusätzlich `pgrep`.
+- **KRITISCH: fehlgeschlagener Erst-Connect zu MQTT hatte keinen Retry-Pfad** (Broker beim Systemstart noch nicht da → `ConnectionRefusedError`, `loop_start()` lief nie, kein Auto-Reconnect). Fix: aktiver Verbindungs-Retry im Main-Loop mit 60-s-Cooldown solange noch nie verbunden.
+- **Kein Enable/Disable-Zustand: ein per UI gestopptes Plugin kam bei Reboot und um 03:00 ungefragt zurück.** Fix: Enable-Marker `data/plugins/unwetter4lox/daemon.enabled`. `start` legt ihn an, `stop` entfernt ihn (`restart`/`_stop_all` fassen ihn nicht an). `@reboot`, `03:00` und beide Watchdogs prüfen ihn zuerst → ein gestopptes Plugin bleibt nach Reboot/Watchdog gestoppt. `preupgrade.sh` nutzt kein `daemon stop` mehr (das würde den Marker löschen). Ein Plugin-**Update** startet den Daemon weiterhin (bewusste Aktion).
+- **Watchdog vom fragilen PID-File entkoppelt.** Liveness-Check jetzt über `pgrep -f unwetter4lox_daemon.py` (nicht `[ -f PIDFILE ] && kill -0`). Fängt jetzt auch einen fehlgeschlagenen geplanten Restart auf.
+- **Neuer Hänge-Watchdog:** läuft der Prozess, hat aber `state.json` seit > 20 Min nicht aktualisiert (Deadlock / hängender Loop), wird der Daemon neu gestartet.
+- **03:00-Cron** verwendet `restart` statt `stop; start` – der Enable-Marker und ein evtl. fehlschlagender Start können den Daemon nicht mehr dauerhaft ausschalten.
+- **RC=7-Serie wird erst als beendet markiert wenn seit dem Disconnect wieder ein Publish erfolgreich war** (vorher reichte reine Verbindungszeit → bei flatterndem Broker unnötiges `sys.exit(2)`).
+- **`/etc/cron.d/unwetter4lox` bleibt nach Deinstallation nicht mehr als Waise zurück** (`uninstall/uninstall` räumt Cron + `/tmp`-Backups + laufende Prozesse auf).
+- **`python3-paho-mqtt` in `apt/apt.txt`** – MQTT-Bibliothek jetzt auch ohne pip garantiert vorhanden.
+- **`build_zip.ps1`**: `-Version` ist Pflichtparameter; interne Dateien (`AGENTS.md`, `gemini.md`, `CLAUDE.md`, `.github/`, `tests/`, `*.code-workspace`) werden nicht mehr ins Release-ZIP gepackt.
+- **`plugin.cfg`**: `AUTOMATIC_UPDATES=false` (es gab keine `release.cfg` → Auto-Update lief ins Leere; Releases werden bewusst manuell eingespielt).
+
+- **UI zeigte dauerhaft „v?" statt der Plugin-Version.** `common.php` las `$lbpplugindir . '/plugin.cfg'` – `$lbpplugindir` ist aber nur der Ordnername, kein Pfad. Fix: primär `LBSystem::pluginversion()` (LoxBerry-API), Fallback auf mehrere bekannte Installationspfade.
+
+### Neu
+- MQTT-Topic `tawes/stale` (0/1) – TAWES-Daten veraltet (API-Ausfall).
+- UI-Hinweis wenn das Plugin deaktiviert (manuell gestoppt) ist.
+
+---
+
 ## [0.9.69] – 2026-07-06
 
 ### Behoben

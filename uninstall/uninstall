@@ -14,6 +14,14 @@ if [ -x "${DAEMONSCRIPT}" ]; then
     "${DAEMONSCRIPT}" stop 2>/dev/null || true
     echo "<OK> Daemon gestoppt"
 fi
+pkill -f "unwetter4lox_daemon.py" 2>/dev/null || true
+
+# Cron-Jobs entfernen (postroot.sh schreibt direkt nach /etc/cron.d/ – LoxBerry räumt das NICHT auf)
+CROND="/etc/cron.d/${PLUGIN}"
+if [ -f "${CROND}" ]; then
+    rm -f "${CROND}"
+    echo "<OK> Cron-Jobs entfernt: ${CROND}"
+fi
 
 # Sudoers-Datei entfernen (die von postroot.sh unter /etc/sudoers.d/ erstellt wurde)
 SUDOERS="/etc/sudoers.d/${PLUGIN}"
@@ -21,6 +29,9 @@ if [ -f "${SUDOERS}" ]; then
     rm -f "${SUDOERS}"
     echo "<OK> Sudoers entfernt: ${SUDOERS}"
 fi
+
+# /tmp-Backups aufräumen
+rm -f "/tmp/${PLUGIN}_cfg_upgrade.bak" "/tmp/${PLUGIN}_enabled.bak"
 
 # Alle Plugin-Verzeichnisse werden von LoxBerry automatisch nach diesem Script entfernt
 echo "<OK> Unwetter4Lox Deinstallation abgeschlossen"

@@ -8,15 +8,30 @@
  * Kein loxberry_web.php hier – jQuery Mobile darf nicht ins iframe gelangen.
  */
 
-// Plugin-Version aus plugin.cfg lesen
-// plugin.cfg liegt im Plugin-Root ($lbpplugindir), nicht im Config-Verzeichnis ($lbpconfigdir)
-$_pcfg_path = $lbpplugindir . '/plugin.cfg';
-if (!file_exists($_pcfg_path)) {
-    // Fallback: eine Ebene über config/ (falls $lbpconfigdir gesetzt ist)
-    $_pcfg_path = dirname($lbpconfigdir) . '/plugin.cfg';
+// Plugin-Version ermitteln.
+// v0.9.70: primär über die LoxBerry-API (LBSystem::pluginversion()) – die alte Variante
+// las $lbpplugindir . '/plugin.cfg', aber $lbpplugindir ist nur der Ordner-NAME, kein Pfad
+// → file_exists() schlug immer fehl und die Anzeige zeigte dauerhaft "v?".
+$PLUGIN_VERSION = '';
+if (class_exists('LBSystem') && method_exists('LBSystem', 'pluginversion')) {
+    $PLUGIN_VERSION = (string) LBSystem::pluginversion();
 }
-$_pcfg      = file_exists($_pcfg_path) ? parse_ini_file($_pcfg_path, true) : [];
-$PLUGIN_VERSION = $_pcfg['PLUGIN']['VERSION'] ?? '?';
+if ($PLUGIN_VERSION === '') {
+    // Fallback: plugin.cfg an den bekannten Installationspfaden suchen
+    foreach ([
+        ($lbpdatadir   ?? '') . '/plugin.cfg',
+        ($lbpconfigdir ?? '') . '/plugin.cfg',
+        dirname($lbpconfigdir ?? '') . '/plugin.cfg',
+        ($lbpbindir    ?? '') . '/plugin.cfg',
+    ] as $_p) {
+        if ($_p !== '/plugin.cfg' && is_file($_p)) {
+            $_pcfg = parse_ini_file($_p, true) ?: [];
+            $PLUGIN_VERSION = (string) ($_pcfg['PLUGIN']['VERSION'] ?? '');
+            if ($PLUGIN_VERSION !== '') break;
+        }
+    }
+}
+if ($PLUGIN_VERSION === '') $PLUGIN_VERSION = '?';
 
 // CSRF-Session
 if (session_status() !== PHP_SESSION_ACTIVE) session_start();

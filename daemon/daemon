@@ -9,6 +9,11 @@ PYTHON=$(which python3)
 DAEMON="${LBHOMEDIR}/bin/plugins/${LBPPLUGINDIR}/unwetter4lox_daemon.py"
 PIDFILE="${LBHOMEDIR}/log/plugins/${LBPPLUGINDIR}/daemon.pid"
 LOGDIR="${LBHOMEDIR}/log/plugins/${LBPPLUGINDIR}"
+DATADIR="${LBHOMEDIR}/data/plugins/${LBPPLUGINDIR}"
+# Enable-Marker: existiert = "Plugin soll laufen". @reboot / 03:00 / Watchdog starten den
+# Daemon NUR wenn diese Datei da ist. 'stop' entfernt sie (expliziter User-Stop),
+# 'start' legt sie wieder an. 'restart' (und _stop_all) fassen sie NICHT an.
+ENABLEFILE="${DATADIR}/daemon.enabled"
 
 export LBHOMEDIR LBPPLUGINDIR
 
@@ -64,9 +69,16 @@ case "$1" in
             nohup $PYTHON "$DAEMON" > /dev/null 2>&1 &
         fi
         echo $! > "$PIDFILE"
+        # Enable-Marker setzen → Autostart/Watchdog aktiv
+        mkdir -p "${DATADIR}"
+        touch "${ENABLEFILE}" 2>/dev/null
+        chown loxberry:loxberry "${ENABLEFILE}" "${DATADIR}" 2>/dev/null || true
         echo "Unwetter4Lox gestartet (PID $!)"
         ;;
     stop)
+        # Expliziter Stop → Enable-Marker entfernen, damit Watchdog/@reboot ihn NICHT
+        # ungefragt wieder starten. 'restart' geht über _stop_all und lässt die Datei stehen.
+        rm -f "${ENABLEFILE}"
         _stop_all
         echo "gestoppt"
         ;;

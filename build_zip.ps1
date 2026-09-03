@@ -1,4 +1,4 @@
-param([string]$Version = "0.4.9")
+param([Parameter(Mandatory=$true)][string]$Version)
 $zipPath = "unwetter4Lox-V.$Version.zip"
 $srcDir = $PSScriptRoot
 
@@ -7,8 +7,10 @@ if (Test-Path $zipPath) { [System.IO.File]::Delete((Join-Path $srcDir $zipPath))
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::Open((Join-Path $srcDir $zipPath), 'Create')
 
-$excludeDirs  = @('.git', '__pycache__', '.claude', 'node_modules', 'log', '.pytest_cache')
-$excludeFiles = @('*.zip', '*.pyc', 'aimemory.md', '.gitignore', 'build_zip.ps1')
+$excludeDirs  = @('.git', '.github', '__pycache__', '.claude', 'node_modules', 'log', '.pytest_cache', 'tests', 'data', '.playwright-mcp')
+$excludeFiles = @('*.zip', '*.pyc', 'aimemory.md', '.gitignore', '.gitattributes', 'build_zip.ps1',
+                  'create-plugin-zip.sh', 'AGENTS.md', 'gemini.md', 'CLAUDE.md',
+                  '*.code-workspace', '*_logging_block.txt')
 
 Get-ChildItem -Path $srcDir -Recurse -File | ForEach-Object {
     $rel   = $_.FullName.Substring($srcDir.Length + 1)
