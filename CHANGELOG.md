@@ -5,6 +5,20 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.71] – 2026-09-04
+
+### Verifiziert – `alarm/zusammenfassung` bei Alarm-Ende (Issue #2)
+- Der in v0.9.70 eingeführte Fix (Inhalts-Gate + 30-Min-Heartbeat + bedingungsloser
+  Publish bei Daemon-Start) publiziert `alarm/zusammenfassung` bereits korrekt als
+  Leerstring, sobald kein Alarm mehr aktiv ist – die alte retained MQTT-Message wird
+  damit gelöscht und in Loxone nicht mehr dauerhaft der letzte Alarmtext angezeigt.
+- Neue Regressionstests (`TestZusammenfassungGate` in `tests/test_daemon.py`) sichern
+  dieses Verhalten explizit ab: Leerstring-Publish beim Daemon-Start, beim Übergang
+  von Alarm auf "kein Alarm", per 30-Min-Heartbeat, sowie dass der Gate-State bei
+  fehlgeschlagenem Publish nicht fortgeschrieben wird (Retry im nächsten Zyklus).
+
+---
+
 ## [0.9.70] – 2026-08-29
 
 Ergebnis eines Multi-Agenten-Audits (Gate-Logik, Alarm-Logik, Plugin-Infrastruktur).

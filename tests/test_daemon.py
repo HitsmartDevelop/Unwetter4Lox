@@ -1067,5 +1067,69 @@ class TestZamgStartzeit(unittest.TestCase):
 
 
 # ===========================================================================
+# TEST: publish_all – alarm/zusammenfassung Gate (Issue #2 / v0.9.71)
+# ===========================================================================
+class TestZusammenfassungGate(unittest.TestCase):
+    """alarm/zusammenfassung muss bei Alarm-Ende als Leerstring publiziert werden,
+    sonst zeigt Loxone dauerhaft den letzten (retained) Alarmtext weiter an."""
+
+    def _alarm(self, gesamt, zusammenfassung, entwarnung=0):
+        return {'gesamt': gesamt, 'wind': 0, 'regen': 0, 'gewitter': 0, 'hagel': 0,
+                'schnee': 0, 'stufe': gesamt, 'wind_quelle': '–', 'regen_quelle': '–',
+                'konfidenz': 0, 'eta_min': -1, 'regen_trend': 'unbekannt',
+                'entwarnung': entwarnung, 'zusammenfassung': zusammenfassung}
+
+    def setUp(self):
+        D._prev_alarm_gesamt       = -1
+        D._prev_zusammenfassung    = ''
+        D._prev_zusammenfassung_ts = 0.0
+        D._prev_notif_alle         = ''
+        D._prev_notif_alle_ts      = 0.0
+        self._publish_patch = patch.object(D, 'publish', return_value=True)
+        self.mock_publish = self._publish_patch.start()
+
+    def tearDown(self):
+        self._publish_patch.stop()
+        D._prev_alarm_gesamt       = -1
+        D._prev_zusammenfassung    = ''
+        D._prev_zusammenfassung_ts = 0.0
+
+    def _zusf_calls(self):
+        return [c.args[1] for c in self.mock_publish.call_args_list if c.args[0] == 'alarm/zusammenfassung']
+
+    def test_kein_alarm_publiziert_leerstring_beim_start(self):
+        D.publish_all('OK', alarm=self._alarm(0, ''), first=True)
+        self.assertEqual(self._zusf_calls(), [''])
+
+    def test_alarm_endet_publiziert_leerstring_statt_altem_text(self):
+        D._prev_alarm_gesamt    = 1
+        D._prev_zusammenfassung = '💨 Böen erwartet (Warnstufe 1/3)'
+        D.publish_all('OK', alarm=self._alarm(0, ''), first=False)
+        self.assertEqual(self._zusf_calls(), [''])
+        self.assertEqual(D._prev_zusammenfassung, '')
+
+    def test_kein_republish_wenn_unveraendert_und_kein_heartbeat(self):
+        D._prev_alarm_gesamt       = 0
+        D._prev_zusammenfassung    = ''
+        D._prev_zusammenfassung_ts = time.time()
+        D.publish_all('OK', alarm=self._alarm(0, ''), first=False)
+        self.assertEqual(self._zusf_calls(), [])
+
+    def test_heartbeat_republiziert_leerstring_nach_30min(self):
+        D._prev_alarm_gesamt       = 0
+        D._prev_zusammenfassung    = ''
+        D._prev_zusammenfassung_ts = time.time() - 1801
+        D.publish_all('OK', alarm=self._alarm(0, ''), first=False)
+        self.assertEqual(self._zusf_calls(), [''])
+
+    def test_gate_state_nicht_fortgeschrieben_bei_fehlgeschlagenem_publish(self):
+        D._prev_alarm_gesamt    = 1
+        D._prev_zusammenfassung = 'alter Text'
+        self.mock_publish.return_value = False
+        D.publish_all('OK', alarm=self._alarm(0, ''), first=False)
+        self.assertEqual(D._prev_zusammenfassung, 'alter Text')
+
+
+# ===========================================================================
 if __name__ == '__main__':
     unittest.main(verbosity=2)
