@@ -1,0 +1,202 @@
+# gemini.md – Unwetter4Lox Übergabe an Gemini
+
+> **Zuerst lesen:** `AGENTS.md` für den vollständigen Projektzustand. Diese Datei ergänzt AGENTS.md mit Gemini-spezifischem Kontext.
+
+---
+
+## Aktueller Stand (2026-08-29, nach Claude-Session)
+
+**Version:** v0.9.71 | v0.9.70 gepusht; v0.9.71 = `HitMachine[bot]`-Commit (Issue #2, nur Regressionstests `TestZusammenfassungGate`, keine Fix-Änderung) | `git push` erledigt
+**Versionsregel: KEIN 1.0 bis Langzeitstabilität vom User bestätigt ist!**
+
+Letzte Versionen:
+- **v0.9.71 (2026-09-04, `HitMachine[bot]`, Issue #2):** Regressionstests `TestZusammenfassungGate` für das `alarm/zusammenfassung`-Leerstring-/Heartbeat-Gate. Keine Änderung am Fix selbst (der ist in v0.9.70). 103 Tests grün.
+- **v0.9.70 (2026-08-29):** Multi-Agenten-Audit. Drei Problemklassen behoben (Details in CHANGELOG.md + AGENTS.md „Aktueller Fokus"):
+  1. `alarm/zusammenfassung`/`notification/alle` hingen dauerhaft auf altem Text – Gate-State wurde bei verlorenem `publish()` trotzdem fortgeschrieben. Jetzt: State nur bei `publish()==True`, `alarm/zusammenfassung` zusätzlich Inhalts-Gate + 30-Min-Heartbeat + `first`-Resync. Leerer String statt `'–'` bei alarm=0.
+  2. Phantom-Böen – `_kaskade_konsistenz` zählte auf gecachten TAWES-Daten hoch (v0.9.69-Gate wirkungslos). Jetzt `build_alarm(..., tawes_fresh, tawes_stale)`: Zähler nur bei frischem TAWES, veraltete TAWES-Daten → `t = {}`. `_dv()` mit `max_age_s`, verspätete Punkte (>30 Min) verworfen, Kaskade-`None`-Filter, INCA-Wind-Persistenz (`fx_alarm_persist`), Regen-Konsens Alpin-Filter.
+  3. Restart – Enable-Marker `data/plugins/unwetter4lox/daemon.enabled` (`start`/`stop`), Watchdog auf `pgrep -f`, Hänge-Watchdog (state.json > 20 Min), `sys.exit(2)` behält PID, Erst-Connect-Retry. `preupgrade.sh` kein `daemon stop` mehr. `uninstall` räumt Cron/tmp. `apt.txt` + `python3-paho-mqtt`. `AUTOMATIC_UPDATES=false`.
+  Dazu: API-Fehler-Streak (`_fail_streak`, erst ab 3 Fehlversuchen `status`-Fehler), `fetch_json(retries=2)`, `_on_connect` leert `_last_mqtt_error_text`, `save_state` NaN-sicher, ZAMG unparsebare Startzeit → skip. 109 Tests grün (14 neu).
+- **v0.9.68 (2026-07-06):** Banker's Rounding Fix – `_nkm()`/`_nmm()` via `int(v/10 + 0.5)*10` statt `round()` (Python rundet 4.5→4, nicht 4.5→5)
+- **v0.9.67 (2026-07-06):** `notification/alle` nur noch bei Level-Wechsel oder 30-Min-Heartbeat – Textänderungen bei gleichem Level (ETA-Drift, Richtungswechsel W→WNW) vollständig unterdrückt
+- **v0.9.66 (2026-07-06):** Notification-Spam-Drosselung – `notification/tawes` + `notification/inca` 30-Min-Mindestabstand bei gleichem Alarm-Level; `_neta()` zweistufig (< 60 Min: 5-Min, ≥ 60 Min: 15-Min-Schritte)
+- **v0.9.63 (2026-07-02):** MQTT Reconnect-Sturm behoben – paho Backoff 30→300s, keepalive 120s, Hard-Reset erst nach 10min
+
+---
+
+## Kritischste Dinge die du wissen musst
+
+### 1. LoxBerry Script-Reihenfolge (KRITISCH!)
+
+1. `preupgrade.sh` (loxberry): Config-Backup + Daemon stoppen
+2. LoxBerry: Dateien löschen/installieren
+3. `postinstall.sh` (loxberry): paho-mqtt, default-config, chmod – **KEIN Daemon-Start!**
+4. `postroot.sh` (root): sudoers, Config-Restore aus /tmp, cron, **Daemon starten**
+
+**NIEMALS Daemon-Start in postinstall.sh** – kein sudo, keine Config!
+
+### 2. MQTT Client-ID & RC=7-Schutz (KRITISCH – nie zurückändern!)
+
+- `_MQTT_CLIENT_ID = f"Unwetter4Lox-{hostname}"` – lesbar im Broker, stabil ohne PID
+- RC=7-Schutz übernimmt `fcntl.flock` Exklusiv-Lock in `run()` – nie zwei Instanzen gleichzeitig
+- NIEMALS auf fixen String ohne Hostname zurückändern – Konflikte wenn mehrere LoxBerry im Netz!
+- RC=7 in paho = `MQTT_ERR_CONN_LOST` – NICHT "Not authorized"!
+
+### 3. MQTT-Robustheit (v0.9.63 – KRITISCH, nie zurückbauen!)
+
+```python
+c.reconnect_delay_set(min_delay=30, max_delay=300)  # war 5/60 → Reconnect-Sturm!
+c.connect(MQTT_BROKER, MQTT_PORT, keepalive=120)    # war 60 → zu viel PING-Traffic
+```
+
+Hard-Reset im Main-Loop:
+- Nur wenn `elapsed_disco > 600` UND `(now - _last_hard_reset) > 900` (war 300/300!)
+- Zombie-TCP-Watchdog nur noch Fallback bei 3600s (keepalive erkennt zombie TCP in 180s)
+
+### 4. RC=7 Self-Healing (v0.9.34 – KRITISCH! Nicht zurückbauen!)
+
+```python
+# _first_disco_time NIEMALS in _on_connect zurücksetzen! Nur nach 120s Stabilität im Main-Loop.
+total_disco = now - _first_disco_time if _first_disco_time > 0 else 0
+if total_disco > 600:     # 10 Min → selbst beenden, Watchdog startet neu
+    sys.exit(2)
+```
+
+### 5. Daemon-Start User (v0.9.62 – KRITISCH!)
+
+`daemon/daemon` start-Case:
+```bash
+if [ "$(id -u)" -eq 0 ] && command -v runuser >/dev/null 2>&1; then
+    runuser -u loxberry -- nohup $PYTHON "$DAEMON" > /dev/null 2>&1 &
+else
+    nohup $PYTHON "$DAEMON" > /dev/null 2>&1 &
+fi
+```
+**Warum:** Web-UI ruft `sudo daemon start` → läuft als root → Python als root → Cron (loxberry) kann nicht SIGKILLen.
+
+### 6. Notification Spam-Schutz (v0.9.56 + v0.9.66 + v0.9.70 – KRITISCH!)
+
+**`alarm/zusammenfassung`** – v0.9.70: Level-Gate (primär) + Inhalts-Gate + 30-Min-Heartbeat + `first`-Resync (Daemon-Start publiziert einmal bedingungslos). Bei alarm=0 leerer String (löscht retained), NICHT `'–'`.
+**`notification/alle`** – Level-Gate + 30-Min-Heartbeat + `first`-Resync.
+**`notification/tawes`, `/inca`** – Inhalts-Gate + 30-Min-Mindestabstand.
+**v0.9.70-Grundregel:** `publish()` gibt bei getrenntem MQTT `False` zurück → `_prev_alarm_gesamt`/`_prev_zusammenfassung`/`_prev_notif_*`(+`_ts`) werden NUR bei `publish()==True` fortgeschrieben. Sonst hängt die retained Message für immer (war der Bug den der User gemeldet hat).
+
+Rundungs-Helfer (nur für Notification-Texte, NICHT für Alarm-Berechnung!):
+```python
+def _nkm(v):  return int(float(v or 0) / 10 + 0.5) * 10   # Wind: arithm. Rundung, 45→50 (v0.9.68)
+def _nmm(v):  return int(float(v or 0) / 10 + 0.5) * 10   # Regen: arithm. Rundung, 25→30 (v0.9.68)
+def _neta(v):  # ETA: < 60 Min → 5-Min-Schritte, ≥ 60 Min → 15-Min-Schritte (v0.9.70: arithm. Rundung)
+    v = float(v or 0)
+    if v < 60: return max(5, int(v / 5 + 0.5) * 5)
+    return int(v / 15 + 0.5) * 15 or 15
+```
+
+State-Restore beim Start (v0.9.49 – KRITISCH!):
+```python
+_prev_alarm_gesamt = int(state.get('alarm', {}).get('gesamt', -1))
+# Verhindert false-positive Re-Publish nach Watchdog/Neustart
+```
+
+### 7. Wind-Kaskade (v0.9.52: mind. 2 Stationen, v0.9.69: ETA-Gate, v0.9.70: Fresh-Gate!)
+
+- `if len(kask_st) >= 2:` – 1 Station = lokales Phänomen/Messartefakt → kein Alarm
+- `recent`/`earlier` in `correlate_tawes()` filtern `None` heraus (NICHT `b.get('FFX') or 0`!) – Messlücke darf +15%-Anstieg nicht künstlich erfüllen (v0.9.70)
+- **ETA-Gate:** Alarm nur wenn `wind_kaskade_eta_min <= KASKADE_ALARM_MAX_ETA` (Default 90); ETA=-1 → 3 statt 2 Konsistenz-Zyklen nötig (v0.9.70)
+- **Konsistenz-Gate (v0.9.70 gefixt):** `build_alarm(..., tawes_fresh, tawes_stale)`. `_kaskade_konsistenz` NUR bei `tawes_fresh` verändern – `build_alarm` läuft jeden `INTERVAL` (300s), TAWES nur alle `TAWES_INTERVAL` (480s). Ohne Fresh-Gate zählte der Zähler auf gecachten Daten hoch → Alarm nach 1 Erkennung.
+- **`tawes_stale`** (Alter > 2×`TAWES_INTERVAL` ODER aus state.json restauriert + nie frisch): `build_alarm` setzt `t = {}`, `_kaskade_konsistenz = 0`. Neustart-Restore = 1 (nicht 2).
+- `KASKADE_ALARM_MAX_ETA` aus Config `[TAWES] WIND_KASKADE_MAX_ETA_MIN`, Default 90, Bereich 30-240
+- `TAWES_KASKADE_PCT` aus Config `[TAWES] WIND_KASKADE_SCHWELLE_PCT`, Default 70%, Bereich 30-100%
+
+### 7b. Autostart/Watchdog (v0.9.70)
+
+- Enable-Marker `data/plugins/unwetter4lox/daemon.enabled`: `daemon start` legt an, `daemon stop` entfernt, `restart`/`_stop_all` NICHT. ALLE Cron-Jobs (`@reboot`, `03:00`, 2 Watchdogs) prüfen ihn zuerst.
+- Watchdog-Liveness über `pgrep -f unwetter4lox_daemon.py`, NICHT `[ -f PIDFILE ] && kill -0`
+- 2. Watchdog: `state.json` > 20 Min alt + Prozess lebt → `restart` (Hänge-Erkennung)
+- `sys.exit(2)` (RC=7) löscht die PID-Datei NICHT mehr (sonst greift der Watchdog nicht)
+- `preupgrade.sh`: KEIN `daemon stop` (löscht Marker) – direkter PID/pkill
+- Erst-Connect-Retry: solange `_mqtt_connect_time == 0.0` → `mqtt_connect()` im Loop wiederholen (Cooldown 60s, `_last_connect_retry`)
+
+### 8. INCA API URL (häufigste Fehlerquelle!)
+
+```
+RICHTIG: ?lat_lon=LAT%2CLON&parameters={param}&output_format=geojson
+FALSCH:  ?lat=LAT&lon=LON (gibt 422 Unprocessable Content)
+```
+4 separate Aufrufe parallel: param = ff, fx, rr, pt (ThreadPoolExecutor, je eigener try/except!)
+
+### 9. INCA Feldnamen (KRITISCH!)
+
+`fetch_inca()` muss zurückgeben: `ff_jetzt`, `fx_jetzt`, `rr_jetzt`, `pt_jetzt` (MIT `_jetzt`!)
+NICHT `ff`, `fx`, `rr`, `pt` – sonst zeigt UI 0!
+
+### 10. Log-Architektur (KRITISCH!)
+
+Session-Dateien in `DATADIR/logs/` – NICHT in LOGDIR (log_maint.pl Stage4 löscht rekursiv!)
+`loxberry.log.Logger` NIEMALS verwenden.
+
+### 11. `_parse_iso()` gibt int zurück!
+
+```python
+t = _parse_iso(ts)           # int (Unix-Timestamp)
+if t <= now.timestamp() + 1800: ...  # RICHTIG
+if t.timestamp() <= ...: ...         # FALSCH (AttributeError)
+```
+
+---
+
+## Wichtige Dateien
+
+- `bin/unwetter4lox_daemon.py` – Haupt-Python-Daemon (~2000 Zeilen), v0.9.70
+- `daemon/daemon` – Bash-Control-Script (start/stop/restart/status) + Enable-Marker (v0.9.70)
+- `config/unwetter4lox.cfg.default` – Default-Config inkl. `WIND_KASKADE_SCHWELLE_PCT=70`
+- `preupgrade.sh` – Config-Backup + Daemon-Stop (direkt via PID/pkill, NICHT `daemon stop`!) VOR Update
+- `postroot.sh` – sudoers, Config-Restore, cron (Enable-Marker-Gate, 2 Watchdogs), **Daemon-Start**
+- `postinstall.sh` – pip3 (Fallback zu apt.txt), default-config, chmod – KEIN Daemon-Start!
+- `webfrontend/htmlauth/common.php` – Header/Footer; Version via `LBSystem::pluginversion()` (v0.9.70-Fix)
+- `webfrontend/htmlauth/app_status.php` – Dashboard, Deaktiviert-Hinweis
+- `webfrontend/htmlauth/app_settings.php` – Einstellungen inkl. Wind-Kaskade Schwelle Slider
+- `webfrontend/htmlauth/app_help.php` – Hilfe inkl. MQTT-Referenz, Spam-Schutz FAQ
+- `README.md` – zeitlose Doku (KEIN Versions-Changelog darin)
+- `CHANGELOG.md` – bis v0.9.70 dokumentiert (beim 1.0-Release komplett eindampfen, siehe Roadmap)
+- `plugin.cfg` – VERSION=0.9.70, `AUTOMATIC_UPDATES=false`
+- `apt/apt.txt` – `python3-pip` + `python3-paho-mqtt`
+- `build_zip.ps1` – ZIP-Build (Windows PowerShell, IMMER statt Compress-Archive verwenden!)
+
+---
+
+## Was noch aussteht — `@hitmachine` (offenes Thema, Testfall für das Hitmachine-Projekt)
+
+- `git push origin master` manuell ausführen (`unwetter4Lox-V.0.9.70.zip` ist gebaut)
+- v0.9.70 auf LoxBerry installieren + Langzeittest (Details in AGENTS.md „Was noch aussteht")
+- Live-Befund 2026-08-29: Daemon stabil, aber `alarm/zusammenfassung` hing ~3 h auf altem Text; INCA-API-Timeouts alle 15–30 min → beides in v0.9.70 gefixt
+
+## → v1.0.0 Roadmap — `@hitmachine`
+
+Wenn v0.9.70 im Langzeittest sauber läuft, ist der **nächste und letzte Schritt das v1.0.0-Release** – danach öffentliche GitHub-Bereitstellung für andere Nutzer.
+
+**Beim 1.0-Release:**
+- `CHANGELOG.md`: die gesamte 0.9.x-Historie **entfernen**, ersetzen durch **einen** Eintrag `## [1.0.0] – <Datum>  Erstveröffentlichung` mit Feature-Zusammenfassung. Alle bisherigen Releases = „Release 1".
+- `DAEMON_VERSION`, `plugin.cfg VERSION`, README, CLAUDE.md → `1.0.0`
+- Git-Tag `v1.0.0` + GitHub-Release – NUR wenn der User es explizit freigibt.
+
+---
+
+## Typischer Workflow
+
+1. Änderungen in Dateien machen
+2. `DAEMON_VERSION` in `daemon.py` bumpen
+3. `VERSION` in `plugin.cfg` bumpen
+4. `CHANGELOG.md` ergänzen
+5. `README.md` Versionsnummer aktualisieren
+6. `AGENTS.md` + `gemini.md` aktualisieren
+7. `.\build_zip.ps1 -Version X.X.X`
+8. ZIP auf LoxBerry über Plugin-Manager installieren
+9. Log prüfen: "Unwetter4Lox v0.9.XX gestartet"
+10. `git add ... && git commit -m "fix: v0.9.XX – ..."`
+11. `git push origin master` (User muss selbst pushen wegen Schutzregel)
+
+---
+
+## Commit-Regeln (ÖFFENTLICHES REPO!)
+
+**NIEMALS:** Claude, Gemini, AI, AGENTS, gemini.md in Commit-Messages!
+Format: `fix: v0.9.XX – kurze Beschreibung`
