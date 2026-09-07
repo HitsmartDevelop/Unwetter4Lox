@@ -1131,5 +1131,112 @@ class TestZusammenfassungGate(unittest.TestCase):
 
 
 # ===========================================================================
+# TEST: fetch_inca() Timeout-Resilienz (Issue #3 / v0.9.72)
+# ===========================================================================
+class TestIncaTimeoutResilienz(unittest.TestCase):
+    """Im Praxisbetrieb timeouten einzelne INCA-Parameter (ff/fx/rr/pt) regelmäßig,
+    während die anderen 3 im selben Zyklus erfolgreich antworten. fetch_inca() darf
+    dabei NICHT die Felder des gescheiterten Parameters auf 0.0/255 zurücksetzen -
+    das würde reale Messwerte (z.B. aktueller Wind) durch einen reinen Netzwerkfehler
+    verfälschen. Stattdessen muss der zuletzt erfolgreich abgerufene Wert erhalten
+    bleiben (`_inca_last_good`-Cache)."""
+
+    def setUp(self):
+        D.REGEN_ALARM = 10.0
+        D.BOEN_ALARM  = 60.0
+        D._inca_last_good = dict(
+            ff_jetzt=0.0, fx_jetzt=0.0, fx_max_30min=0.0, fx_max_60min=0.0,
+            rr_jetzt=0.0, rr_max_30min=0.0, rr_max_60min=0.0,
+            pt_jetzt=255, pt_name=D.L['pt_none'],
+            pt_bald=255, pt_bald_name='',
+            bald_regen=0, bald_hagel=0, bald_graupel=0,
+            bald_sturm_30=0, bald_sturm_60=0, minuten_bis_regen=-1, regen_alarm=0,
+            fx_alarm_persist=0,
+        )
+
+    def tearDown(self):
+        D._inca_last_good = dict(
+            ff_jetzt=0.0, fx_jetzt=0.0, fx_max_30min=0.0, fx_max_60min=0.0,
+            rr_jetzt=0.0, rr_max_30min=0.0, rr_max_60min=0.0,
+            pt_jetzt=255, pt_name=D.L['pt_none'],
+            pt_bald=255, pt_bald_name='',
+            bald_regen=0, bald_hagel=0, bald_graupel=0,
+            bald_sturm_30=0, bald_sturm_60=0, minuten_bis_regen=-1, regen_alarm=0,
+            fx_alarm_persist=0,
+        )
+
+    @staticmethod
+    def _resp(param, values, ts=None):
+        ts = ts or ['2026-09-06T12:00:00Z'] * len(values)
+        return {'timestamps': ts,
+                'features': [{'properties': {'parameters': {param: {'data': values}}}}]}
+
+    def test_fetch_json_mit_erhoehtem_timeout_und_retries_aufgerufen(self):
+        """v0.9.72: 12s/1 Retry → 15s/2 Retries – die GeoSphere-API braucht im
+        Praxisbetrieb regelmäßig länger als 12s."""
+        calls = []
+        def _fake(url, provider, retries=2, timeout=15):
+            calls.append((retries, timeout))
+            return self._resp(provider.split()[-1], [1.0])
+        with patch.object(D, 'fetch_json', side_effect=_fake):
+            D.fetch_inca()
+        self.assertEqual(len(calls), 4)
+        for retries, timeout in calls:
+            self.assertEqual(retries, 2)
+            self.assertEqual(timeout, 15)
+
+    def test_einzelner_timeout_behaelt_letzten_guten_wert(self):
+        """ff timeoutet (fetch_json -> None), fx/rr/pt liefern frische Daten."""
+        def _fake_zyklus1(url, provider, retries=2, timeout=15):
+            if provider.endswith('ff'): return self._resp('ff', [10.0])   # 36 km/h
+            if provider.endswith('fx'): return self._resp('fx', [20.0])
+            if provider.endswith('rr'): return self._resp('rr', [5.0])
+            if provider.endswith('pt'): return self._resp('pt', [1])
+            return None
+        with patch.object(D, 'fetch_json', side_effect=_fake_zyklus1):
+            r1 = D.fetch_inca()
+        self.assertEqual(r1['ff_jetzt'], 36.0)
+
+        def _fake_zyklus2(url, provider, retries=2, timeout=15):
+            if provider.endswith('ff'): return None   # Timeout in diesem Zyklus
+            if provider.endswith('fx'): return self._resp('fx', [25.0])
+            if provider.endswith('rr'): return self._resp('rr', [6.0])
+            if provider.endswith('pt'): return self._resp('pt', [1])
+            return None
+        with patch.object(D, 'fetch_json', side_effect=_fake_zyklus2):
+            r2 = D.fetch_inca()
+        # ff bleibt beim letzten guten Wert statt auf 0.0 zu fallen
+        self.assertEqual(r2['ff_jetzt'], 36.0)
+        # fx/rr wurden erfolgreich aktualisiert
+        self.assertEqual(r2['fx_jetzt'], 25.0 * 3.6)
+        self.assertEqual(r2['rr_jetzt'], 6.0)
+
+    def test_erfolgreicher_abruf_setzt_regen_eta_korrekt_zurueck(self):
+        """Ein erfolgreicher rr-Abruf ohne Regensignal muss eine ältere Regen-ETA
+        löschen - der Fallback-Cache darf nur bei FEHLSCHLAG greifen, nicht bei
+        einem echten neuen (negativen) Messergebnis."""
+        def _fake_regen(url, provider, retries=2, timeout=15):
+            if provider.endswith('ff'): return self._resp('ff', [1.0])
+            if provider.endswith('fx'): return self._resp('fx', [5.0])
+            if provider.endswith('rr'): return self._resp('rr', [5.0])
+            if provider.endswith('pt'): return self._resp('pt', [1])
+            return None
+        with patch.object(D, 'fetch_json', side_effect=_fake_regen):
+            r1 = D.fetch_inca()
+        self.assertNotEqual(r1['minuten_bis_regen'], -1)
+
+        def _fake_kein_regen(url, provider, retries=2, timeout=15):
+            if provider.endswith('ff'): return self._resp('ff', [1.0])
+            if provider.endswith('fx'): return self._resp('fx', [5.0])
+            if provider.endswith('rr'): return self._resp('rr', [0.0])
+            if provider.endswith('pt'): return self._resp('pt', [1])
+            return None
+        with patch.object(D, 'fetch_json', side_effect=_fake_kein_regen):
+            r2 = D.fetch_inca()
+        self.assertEqual(r2['minuten_bis_regen'], -1)
+        self.assertEqual(r2['bald_regen'], 0)
+
+
+# ===========================================================================
 if __name__ == '__main__':
     unittest.main(verbosity=2)

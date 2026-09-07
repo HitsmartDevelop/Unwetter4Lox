@@ -5,6 +5,30 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.72] – 2026-09-07
+
+### Behoben – wiederkehrende INCA-Timeouts (Issue #3)
+- **`fetch_json()` für INCA:** Timeout 12s → 15s, Retries 1 → 2 pro Parameter (Gesamt-Deadline
+  35s → 60s). Die GeoSphere-Nowcast-API antwortet im Praxisbetrieb einzelne Parameter gelegentlich
+  erst nach mehr als 12 Sekunden – mit mehr Zeit und einem zusätzlichen Wiederholungsversuch
+  gelingt der Abruf in den meisten Fällen, ohne dass ein Fehler geloggt werden muss.
+- **KRITISCH: ein einzelner timeoutender Parameter riss die anderen 3 mit runter.** `fetch_inca()`
+  initialisierte bei jedem Aufruf alle Felder hart auf `0.0`/`255` und überschrieb sie nur bei
+  Erfolg. Scheiterte z. B. nur `ff` (Wind aktuell), wurde `ff_jetzt` auf `0.0` zurückgesetzt –
+  obwohl `fx`/`rr`/`pt` im selben Zyklus erfolgreich neue Daten geliefert hatten. Das konnte
+  Alarme unbemerkt verschwinden lassen oder Fehlwerte an Loxone senden, ohne dass der
+  Fehler-Streak-Zähler (der `status`/`status/inca_ok` erst nach 3 kompletten Fehlzyklen umschaltet)
+  das bemerkt hätte. Fix: pro Parameter wird der zuletzt erfolgreich abgerufene Wert
+  zwischengespeichert (`_inca_last_good`) und bei einem Fehlschlag als Fallback verwendet, statt
+  auf einen Defaultwert zurückzufallen. Werte, die sich aus einer *erfolgreichen* Aktualisierung
+  ergeben (z. B. „keine Regen-ETA mehr“), werden weiterhin korrekt übernommen – nur ein
+  *Fehlschlag* verändert die entsprechenden Felder nicht mehr.
+- Selbstheilend: sobald ein Parameter wieder rechtzeitig antwortet, wird der Cache automatisch
+  aktualisiert; kein manuelles Eingreifen nötig. Bereits vorhandene Mechanismen (Fehler-Streak,
+  Teildaten-Nutzung ab 1/4 statt 4/4 Fehlern) bleiben unverändert.
+
+---
+
 ## [0.9.71] – 2026-09-04
 
 ### Verifiziert – `alarm/zusammenfassung` bei Alarm-Ende (Issue #2)

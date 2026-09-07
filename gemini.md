@@ -4,12 +4,13 @@
 
 ---
 
-## Aktueller Stand (2026-08-29, nach Claude-Session)
+## Aktueller Stand (2026-09-07, nach Claude-Session)
 
-**Version:** v0.9.71 | v0.9.70 gepusht; v0.9.71 = `HitMachine[bot]`-Commit (Issue #2, nur Regressionstests `TestZusammenfassungGate`, keine Fix-Änderung) | `git push` erledigt
+**Version:** v0.9.72 | `HitMachine[bot]`-Commit (Issue #3, wiederkehrende INCA-Timeouts behoben) | `git push` noch offen
 **Versionsregel: KEIN 1.0 bis Langzeitstabilität vom User bestätigt ist!**
 
 Letzte Versionen:
+- **v0.9.72 (2026-09-07, `HitMachine[bot]`, Issue #3):** Log zeigte laufend `HTTP INCA ff/fx/rr/pt: The read operation timed out` – GeoSphere-Nowcast-API antwortet einzelne Parameter im Praxisbetrieb gelegentlich erst nach >12s. Fix: `fetch_json` für INCA 15s Timeout + 2 Retries (vorher 12s/1, Gesamt-Deadline 35s→60s). Zusätzlich latenten Bug behoben: `fetch_inca()` initialisierte bei jedem Aufruf alle Felder hart auf 0.0/255 und überschrieb sie nur bei Erfolg – scheiterte nur EIN Parameter (z.B. `ff`), fiel dessen Wert auf 0 zurück, obwohl die anderen 3 Parameter im selben Zyklus erfolgreich neue Daten geliefert hatten. Jetzt `_inca_last_good`-Cache: `res` wird aus dem letzten bekannt-guten Zustand initialisiert, ein Fehlschlag verändert die betroffenen Felder nicht mehr (Erfolg überschreibt weiterhin korrekt, inkl. Rücksetzen transienter Felder wie `minuten_bis_regen`). 114 Tests grün.
 - **v0.9.71 (2026-09-04, `HitMachine[bot]`, Issue #2):** Regressionstests `TestZusammenfassungGate` für das `alarm/zusammenfassung`-Leerstring-/Heartbeat-Gate. Keine Änderung am Fix selbst (der ist in v0.9.70). 103 Tests grün.
 - **v0.9.70 (2026-08-29):** Multi-Agenten-Audit. Drei Problemklassen behoben (Details in CHANGELOG.md + AGENTS.md „Aktueller Fokus"):
   1. `alarm/zusammenfassung`/`notification/alle` hingen dauerhaft auf altem Text – Gate-State wurde bei verlorenem `publish()` trotzdem fortgeschrieben. Jetzt: State nur bei `publish()==True`, `alarm/zusammenfassung` zusätzlich Inhalts-Gate + 30-Min-Heartbeat + `first`-Resync. Leerer String statt `'–'` bei alarm=0.

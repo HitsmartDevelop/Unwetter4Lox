@@ -1,5 +1,5 @@
 """Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
-DAEMON_VERSION = '0.9.71'
+DAEMON_VERSION = '0.9.72'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
 try: import fcntl  # Exklusiv-Lock – nur auf Linux/LoxBerry verfügbar
 except ImportError: fcntl = None
@@ -1057,35 +1057,54 @@ def fetch_zamg():
 # ---------------------------------------------------------------------------
 # INCA Nowcast
 # ---------------------------------------------------------------------------
+# v0.9.72: Die GeoSphere-Nowcast-API antwortet gelegentlich einzelne Parameter
+# erst nach >12s (beobachtet im Praxisbetrieb, "The read operation timed out").
+# Damit ein einzelner langsamer Parameter nicht die anderen 3 (die pünktlich
+# geliefert haben) auf ihre 0/255-Defaultwerte zurückfallen lässt, wird pro
+# Parameter der letzte erfolgreich abgerufene Wert zwischengespeichert und bei
+# einem Fehlschlag als Fallback verwendet (statt fälschlich "kein Wind"/"kein
+# Regen" zu melden). Der Fehler-Streak-Zähler (siehe run()) bleibt davon
+# unberührt und markiert `status`/`status/inca_ok` weiterhin erst nach 3
+# aufeinanderfolgenden Zyklen mit komplettem INCA-Ausfall.
+_inca_last_good = dict(
+    ff_jetzt=0.0, fx_jetzt=0.0, fx_max_30min=0.0, fx_max_60min=0.0,
+    rr_jetzt=0.0, rr_max_30min=0.0, rr_max_60min=0.0,
+    pt_jetzt=255, pt_name=L['pt_none'],
+    pt_bald=255, pt_bald_name='',
+    bald_regen=0, bald_hagel=0, bald_graupel=0,
+    bald_sturm_30=0, bald_sturm_60=0, minuten_bis_regen=-1, regen_alarm=0,
+    fx_alarm_persist=0,
+)
+_INCA_PARAM_FELDER = {
+    'ff': ('ff_jetzt',),
+    'fx': ('fx_jetzt', 'fx_max_30min', 'fx_max_60min', 'bald_sturm_30', 'bald_sturm_60', 'fx_alarm_persist'),
+    'rr': ('rr_jetzt', 'regen_alarm', 'rr_max_30min', 'rr_max_60min', 'minuten_bis_regen', 'bald_regen'),
+    'pt': ('pt_jetzt', 'pt_name', 'pt_bald', 'pt_bald_name', 'bald_hagel', 'bald_graupel'),
+}
+
 def fetch_inca():
-    """INCA Nowcast – 4 Parameter PARALLEL abrufen (max ~15s statt 60s bei API-Problemen).
+    """INCA Nowcast – 4 Parameter PARALLEL abrufen (max ~30s statt 60s bei API-Problemen).
     URL-Format: lat_lon=LAT%2CLON&parameters={param}&output_format=geojson"""
     if not INCA_ENABLED: return {}
     now = datetime.now(tz=timezone.utc)
     n_steps = max(1, INCA_HORIZON // 15)
-    res = dict(
-        ff_jetzt=0.0, fx_jetzt=0.0, fx_max_30min=0.0, fx_max_60min=0.0,
-        rr_jetzt=0.0, rr_max_30min=0.0, rr_max_60min=0.0,
-        pt_jetzt=255, pt_name=L['pt_none'],
-        pt_bald=255, pt_bald_name='',
-        bald_regen=0, bald_hagel=0, bald_graupel=0,
-        bald_sturm_30=0, bald_sturm_60=0, minuten_bis_regen=-1, regen_alarm=0,
-        fx_alarm_persist=0,
-    )
+    # Baseline = letzte bekannt-gute Werte, NICHT hart 0/255 – ein einzelner
+    # timeoutender Parameter darf die anderen 3 nicht überschreiben (s.o.).
+    res = dict(_inca_last_good)
     _fehler = []
     _base = 'https://dataset.api.hub.geosphere.at/v1/timeseries/forecast/nowcast-v1-15min-1km'
 
     def _req(param):
         url = f'{_base}?lat_lon={LAT:.6f}%2C{LON:.6f}&parameters={param}&output_format=geojson'
-        # kürzeres Timeout + 1 Retry: 4 parallele Calls, Gesamt-Deadline 35s (siehe as_completed)
-        return fetch_json(url, f'INCA {param}', retries=1, timeout=12)
+        # v0.9.72: 15s Timeout + 2 Retries (vorher 12s/1) – Gesamt-Deadline 60s (siehe as_completed)
+        return fetch_json(url, f'INCA {param}', retries=2, timeout=15)
 
     # Alle 4 API-Calls gleichzeitig starten
     _raw = {}
     with ThreadPoolExecutor(max_workers=4) as _ex:
         _futs = {_ex.submit(_req, p): p for p in ('ff', 'fx', 'rr', 'pt')}
         try:
-            for _fut in as_completed(_futs, timeout=35):
+            for _fut in as_completed(_futs, timeout=60):
                 try:
                     _raw[_futs[_fut]] = _fut.result()
                 except Exception:
@@ -1144,7 +1163,11 @@ def fetch_inca():
                 if t_ts <= now.timestamp() + 3600 and v > m60r: m60r = v
             res['rr_max_30min'] = round(m30r, 2)
             res['rr_max_60min'] = round(m60r, 2)
-            # Erster Zeitschritt mit signifikantem Regen → ETA und bald_regen
+            # Erster Zeitschritt mit signifikantem Regen → ETA und bald_regen.
+            # v0.9.72: bei erfolgreichem Abruf explizit zurücksetzen (statt vom
+            # _inca_last_good-Fallback zu erben) – sonst bleibt eine frühere
+            # Regen-ETA nach Wegfall des Signals fälschlich aktiv.
+            res['minuten_bis_regen'] = -1; res['bald_regen'] = 0
             # Schwelle: 25% von REGEN_ALARM – filtert Modellrauschen (<0.01mm/h Artefakte)
             _eta_threshold = REGEN_ALARM * 0.25
             for i, ts in enumerate(ts_list[:n_steps]):
@@ -1158,6 +1181,9 @@ def fetch_inca():
             serie = [int(v) if v is not None and not (isinstance(v, float) and math.isnan(v)) else 255 for v in values[:n_steps]]
             res['pt_jetzt'] = serie[0] if serie else 255
             res['pt_name'] = PT_NAME.get(res['pt_jetzt'], 'unbekannt')
+            # v0.9.72: explizit zurücksetzen (siehe rr oben) statt fallback-Wert zu erben
+            res['pt_bald'] = 255; res['pt_bald_name'] = ''
+            res['bald_hagel'] = 0; res['bald_graupel'] = 0
             ri = res.get('_regen_idx', -1)
             if 0 <= ri < len(serie) and serie[ri] not in (255,):
                 res['pt_bald'] = serie[ri]; res['pt_bald_name'] = PT_NAME.get(serie[ri], 'Regen')
@@ -1167,6 +1193,7 @@ def fetch_inca():
                     if t <= now.timestamp() + 3600:
                         if serie[i] == 5: res['bald_hagel'] = 1
                         if serie[i] == 4: res['bald_graupel'] = 1
+        _inca_last_good.update({k: res[k] for k in _INCA_PARAM_FELDER[param]})
     if len(_fehler) == 4:
         log.error('INCA: Alle 4 Parameter fehlgeschlagen')
         return None

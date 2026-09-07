@@ -2,8 +2,8 @@
 
 LoxBerry-Plugin: Österreichische Unwetterwarnungen (GeoSphere Austria API + INCA Nowcast + TAWES 360°) → MQTT → Loxone Miniserver.
 
-**Aktuelle Version: 0.9.71** *(bleibt bei 0.9.x bis Langzeitstabilität bestätigt – kein 1.0 ohne User-Freigabe!)*
-*v0.9.71 (HitMachine[bot], Issue #2): Regressionstests `TestZusammenfassungGate` für das Leerstring-/Heartbeat-Gate von `alarm/zusammenfassung` – keine Code-Änderung am Fix selbst.*
+**Aktuelle Version: 0.9.72** *(bleibt bei 0.9.x bis Langzeitstabilität bestätigt – kein 1.0 ohne User-Freigabe!)*
+*v0.9.72 (HitMachine[bot], Issue #3): wiederkehrende INCA-Timeouts behoben – `fetch_json` Timeout/Retries erhöht (12s/1 → 15s/2) UND ein einzelner timeoutender INCA-Parameter (ff/fx/rr/pt) setzt seine Felder nicht mehr auf 0/255 zurück, sondern behält den zuletzt erfolgreich abgerufenen Wert (`_inca_last_good`-Cache) – siehe "INCA Feldnamen" unten.*
 
 ### 🎯 Roadmap → v1.0.0 (öffentliches GitHub-Release) — `@hitmachine`
 *(Offenes Thema, als Testfall für das Hitmachine-Projekt markiert.)*
@@ -147,12 +147,13 @@ Standard LoxBerry Tags (`<OK>`, `<ERR>`, `<LOGSTART>`, etc.) sind zwingend für 
 - **Hard-Reset-Cooldown:** `_last_hard_reset` (global) – `mqtt_connect()` höchstens alle 15 Min (Cooldown 900s)
 - **Startup:** pgrep nach anderen Instanzen + SIGTERM – verhindert Duplikat-Instanz
 
-### INCA Parallel-Abruf (v0.9.9 + v0.9.48 + v0.9.70)
+### INCA Parallel-Abruf (v0.9.9 + v0.9.48 + v0.9.70 + v0.9.72)
 - `from concurrent.futures import ThreadPoolExecutor, as_completed` ist bereits importiert
 - fetch_inca() ruft ff/fx/rr/pt gleichzeitig ab (ThreadPoolExecutor, max_workers=4)
-- Pro Future `fetch_json(..., retries=1, timeout=12)`, `as_completed` Gesamt-Deadline 35s
+- Pro Future `fetch_json(..., retries=2, timeout=15)`, `as_completed` Gesamt-Deadline 60s (v0.9.72, vorher 1/12s/35s – GeoSphere Nowcast antwortet im Praxisbetrieb regelmäßig erst nach >12s)
 - **Pro Future eigener try/except** – ein gescheiterter Call bricht die anderen NICHT ab (v0.9.48 Fix!)
 - Bei Fehler: fehlendes Ergebnis = None → _fehler Liste
+- **`_inca_last_good` Cache (v0.9.72, KRITISCH!):** `fetch_inca()` initialisiert `res` NICHT mehr hart auf `0.0`/`255`, sondern aus `dict(_inca_last_good)`. Scheitert nur EIN Parameter (z.B. `ff` timeout, `fx`/`rr`/`pt` OK), behält das jeweilige Feld den zuletzt erfolgreich abgerufenen Wert statt auf 0/255 zu springen (vorheriger Bug: ein einzelner Timeout ließ z.B. `ff_jetzt` auf 0.0 fallen, obwohl Wind real weiterblies). `_INCA_PARAM_FELDER` mappt Parameter → betroffene `res`-Keys; der Cache wird NUR bei erfolgreichem Parse dieses Parameters aktualisiert. Transiente "in diesem Zyklus erkannt"-Felder (`minuten_bis_regen`, `bald_regen`, `pt_bald`, `pt_bald_name`, `bald_hagel`, `bald_graupel`) werden bei jedem ERFOLGREICHEN Abruf explizit zurückgesetzt bevor sie neu gesucht werden – sonst würde eine alte Regen-ETA nach Wegfall des Signals hängen bleiben.
 
 ### API-Fehler-Toleranz (v0.9.70)
 - `fetch_json(url, provider, retries=2, timeout=22)` – 1–2 Retries mit Backoff bei Timeout/5xx/429; 4xx (außer 429) → sofort abbrechen
