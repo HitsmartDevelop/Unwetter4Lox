@@ -2,7 +2,8 @@
 
 LoxBerry-Plugin: Österreichische Unwetterwarnungen (GeoSphere Austria API + INCA Nowcast + TAWES 360°) → MQTT → Loxone Miniserver.
 
-**Aktuelle Version: 0.9.72** *(bleibt bei 0.9.x bis Langzeitstabilität bestätigt – kein 1.0 ohne User-Freigabe!)*
+**Aktuelle Version: 0.9.73** *(bleibt bei 0.9.x bis Langzeitstabilität bestätigt – kein 1.0 ohne User-Freigabe!)*
+*v0.9.73 (HitMachine[bot], Issue #3): Release-ZIP wurde nie gebaut – `.github/workflows/release.yml` brach bei jedem Tag-Push an `chmod +x create-plugin-zip.sh` ab, da diese Datei laut `.gitignore` eine lokale, nicht versionierte Hilfsdatei ist und im CI-Checkout nie existierte. Aufruf + Referenz entfernt, Workflow hat die Staging-/ZIP-Logik ohnehin bereits selbst.*
 *v0.9.72 (HitMachine[bot], Issue #3): wiederkehrende INCA-Timeouts behoben – `fetch_json` Timeout/Retries erhöht (12s/1 → 15s/2) UND ein einzelner timeoutender INCA-Parameter (ff/fx/rr/pt) setzt seine Felder nicht mehr auf 0/255 zurück, sondern behält den zuletzt erfolgreich abgerufenen Wert (`_inca_last_good`-Cache) – siehe "INCA Feldnamen" unten.*
 
 ### 🎯 Roadmap → v1.0.0 (öffentliches GitHub-Release) — `@hitmachine`
@@ -230,6 +231,9 @@ Nutzt **längste** Zifferngruppe (nicht letzte!): `"ST.11035-01"` → `"11035"`.
 ### ZIP-Erstellung (Windows)
 Immer `build_zip.ps1 -Version X.X.X` verwenden. NICHT `Compress-Archive` (erzeugt Backslashes → LoxBerry bricht ab).
 **Namenskonvention: `unwetter4Lox-V.X.X.X.zip`** (z.B. `unwetter4Lox-V.0.9.48.zip`)
+
+### Release-ZIP via GitHub Actions (v0.9.73 – KRITISCH!)
+`.github/workflows/release.yml` baut bei jedem `v*`-Tag-Push eine eigene, in sich geschlossene Staging-/ZIP-Logik – **referenziert `create-plugin-zip.sh` NICHT mehr**. Diese Datei steht bewusst in `.gitignore` (lokale Entwickler-Hilfsdatei) und existiert im CI-Checkout nie; ein `chmod +x` darauf brach den gesamten Release-Job vor dem eigentlichen ZIP-Build ab (kein Release/ZIP wurde je erzeugt). NIEMALS wieder ein Skript referenzieren, das nicht im Repo committet ist.
 
 ### Commit Messages (ÖFFENTLICHES REPO!)
 NIEMALS "Claude", "Gemini", "AGENTS", "AI" oder ähnliches in Commit-Messages erwähnen!

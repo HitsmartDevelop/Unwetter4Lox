@@ -5,6 +5,20 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.73] – 2026-09-08
+
+### Behoben – Release-ZIP wurde nie gebaut (Issue #3)
+- **KRITISCH: `.github/workflows/release.yml` scheiterte bei jedem Tag-Push, bevor die ZIP-Datei
+  überhaupt erstellt wurde.** Der Workflow rief `chmod +x create-plugin-zip.sh` auf – diese Datei
+  ist aber laut `.gitignore` bewusst eine lokale, nicht versionierte Entwickler-Hilfsdatei und lag
+  im CI-Checkout nie vor. `chmod` auf eine nicht existierende Datei brach den Schritt (und damit
+  den gesamten Job) ab, sodass nie ein GitHub-Release mit ZIP-Anhang entstand. Fix: der Aufruf und
+  die Referenz auf `create-plugin-zip.sh` im Kopier-Schritt wurden entfernt – der Workflow enthält
+  die komplette Staging-/ZIP-Logik bereits selbst und braucht das Skript nicht.
+- Lokal mit derselben Kopier-/ZIP-Logik nachvollzogen: der Build läuft jetzt fehlerfrei durch.
+
+---
+
 ## [0.9.72] – 2026-09-07
 
 ### Behoben – wiederkehrende INCA-Timeouts (Issue #3)

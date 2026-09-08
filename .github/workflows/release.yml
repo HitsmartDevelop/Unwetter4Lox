@@ -27,7 +27,6 @@ jobs:
 
       - name: Plugin ZIP erstellen
         run: |
-          chmod +x create-plugin-zip.sh
           # Ausgabe-Dateiname ohne "-snapshot" Suffix für offizielle Releases
           PLUGIN=${{ steps.version.outputs.plugin }}
           VERSION=${{ steps.version.outputs.version }}
@@ -37,7 +36,7 @@ jobs:
           PLUGINDIR="${STAGEDIR}/${PLUGIN}"
           mkdir -p "$PLUGINDIR"
 
-          for item in CHANGELOG.md README.md plugin.cfg preinstall.sh postinstall.sh postroot.sh create-plugin-zip.sh apt bin config daemon icons templates uninstall webfrontend; do
+          for item in CHANGELOG.md README.md plugin.cfg preinstall.sh postinstall.sh postroot.sh apt bin config daemon icons templates uninstall webfrontend; do
             [ -e "$item" ] && cp -r "$item" "$PLUGINDIR/"
           done
 

@@ -4,12 +4,13 @@
 
 ---
 
-## Aktueller Stand (2026-09-07, nach Claude-Session)
+## Aktueller Stand (2026-09-08, nach Claude-Session)
 
-**Version:** v0.9.72 | `HitMachine[bot]`-Commit (Issue #3, wiederkehrende INCA-Timeouts behoben) | `git push` noch offen
+**Version:** v0.9.73 | `HitMachine[bot]`-Commit (Issue #3, Release-ZIP wurde nie gebaut) | `git push` noch offen
 **Versionsregel: KEIN 1.0 bis Langzeitstabilität vom User bestätigt ist!**
 
 Letzte Versionen:
+- **v0.9.73 (2026-09-08, `HitMachine[bot]`, Issue #3):** Kein Release-ZIP wurde je erzeugt – `.github/workflows/release.yml` scheiterte bei jedem `v*`-Tag-Push an `chmod +x create-plugin-zip.sh`. Diese Datei ist laut `.gitignore` bewusst eine lokale, nicht versionierte Entwickler-Hilfsdatei und existierte im CI-Checkout nie; der fehlgeschlagene `chmod` brach den gesamten Release-Job vor dem eigentlichen ZIP-Build ab. Fix: Aufruf + Referenz entfernt, der Workflow enthält die komplette Staging-/ZIP-Logik ohnehin bereits selbst. Lokal mit identischer Logik nachgebaut (42 Dateien, gültiges ZIP) – keine Codeänderung an `daemon.py`, Tests unverändert grün.
 - **v0.9.72 (2026-09-07, `HitMachine[bot]`, Issue #3):** Log zeigte laufend `HTTP INCA ff/fx/rr/pt: The read operation timed out` – GeoSphere-Nowcast-API antwortet einzelne Parameter im Praxisbetrieb gelegentlich erst nach >12s. Fix: `fetch_json` für INCA 15s Timeout + 2 Retries (vorher 12s/1, Gesamt-Deadline 35s→60s). Zusätzlich latenten Bug behoben: `fetch_inca()` initialisierte bei jedem Aufruf alle Felder hart auf 0.0/255 und überschrieb sie nur bei Erfolg – scheiterte nur EIN Parameter (z.B. `ff`), fiel dessen Wert auf 0 zurück, obwohl die anderen 3 Parameter im selben Zyklus erfolgreich neue Daten geliefert hatten. Jetzt `_inca_last_good`-Cache: `res` wird aus dem letzten bekannt-guten Zustand initialisiert, ein Fehlschlag verändert die betroffenen Felder nicht mehr (Erfolg überschreibt weiterhin korrekt, inkl. Rücksetzen transienter Felder wie `minuten_bis_regen`). 114 Tests grün.
 - **v0.9.71 (2026-09-04, `HitMachine[bot]`, Issue #2):** Regressionstests `TestZusammenfassungGate` für das `alarm/zusammenfassung`-Leerstring-/Heartbeat-Gate. Keine Änderung am Fix selbst (der ist in v0.9.70). 103 Tests grün.
 - **v0.9.70 (2026-08-29):** Multi-Agenten-Audit. Drei Problemklassen behoben (Details in CHANGELOG.md + AGENTS.md „Aktueller Fokus"):
