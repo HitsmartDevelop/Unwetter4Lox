@@ -1,5 +1,5 @@
 """Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
-DAEMON_VERSION = '0.9.72'
+DAEMON_VERSION = '0.9.74'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
 try: import fcntl  # Exklusiv-Lock – nur auf Linux/LoxBerry verfügbar
 except ImportError: fcntl = None
@@ -12,7 +12,6 @@ except OSError:
 from logging.handlers import RotatingFileHandler
 from datetime import datetime, timezone, timedelta
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # LoxBerry SDK imports
 try:
@@ -432,6 +431,11 @@ _prev_alarm_gesamt        = -1    # Level-Gate: letztes publiziertes Alarm-Level
 _prev_zusammenfassung     = ''    # Inhalts-Gate: letzter publizierter alarm/zusammenfassung Text
 _prev_zusammenfassung_ts  = 0.0   # Zeitstempel der letzten alarm/zusammenfassung-Veröffentlichung (Heartbeat)
 _fail_streak              = {'zamg': 0, 'inca': 0, 'tawes': 0}  # aufeinanderfolgende API-Fehlversuche pro Quelle
+# Ab wie vielen aufeinanderfolgenden Fehlversuchen eine Quelle als "Fehler" gemeldet wird
+# (status, status/api_fehler, status/*_ok → Loxone-Push). INCA (GeoSphere-Nowcast) ist
+# erfahrungsgemäß am instabilsten (Timeouts/503 im Minutentakt) – eine kurze Lücke in einer
+# 60-min-Vorhersage ist noch kein meldenswerter Ausfall (v0.9.74).
+_FAIL_STREAK_LIMIT        = {'zamg': 3, 'inca': 4, 'tawes': 3}
 _last_mqtt_error_text     = ''    # Letzter MQTT-Disconnect-Grund (für status/mqtt_fehler Topic)
 _lock_fd                  = None  # Exklusiv-Lock File-Descriptor (fcntl.flock)
 _kaskade_konsistenz       = 0     # Aufeinanderfolgende Zyklen mit Kaskaden-Erkennung (ETA-Konsistenz-Gate)
@@ -724,21 +728,37 @@ def fetch_tawes_data(station_ids, duration_min=0):
     if duration_min > 0:
         log.debug(f'TAWES-API (hist): {len(res)}/{len(ids)} Stationen mit Messwerten')
         return res
-    # v0.9.70: aktueller Endpoint – Datenpunkte älter als 30 Min verwerfen.
-    # GeoSphere liefert bei verspätet meldenden Stationen den letzten (alten) Punkt als
-    # "current". Ohne diese Prüfung wanderten 20–60 Min alte Böen-/Regenwerte als
-    # vermeintlich aktuelle Messung in Puffer und Alarm-Logik.
+    # v0.9.74: Der 'current'-Endpoint von tawes-v1-10min liefert die letzten ZWEI
+    # 10-Minuten-Slots. Die Stationen melden zeitversetzt – etwa die Hälfte hat nur im
+    # ersten Slot Werte, der Rest nur im zweiten (der jeweils andere Slot ist komplett None).
+    # Bisher wurde starr p[-1] (der neuere Slot) genommen → rund 50 % der Stationen fielen
+    # als "keine Daten" heraus. Das war die Ursache für "zu wenige Stationen im Windkegel"
+    # und "Max. Böen upstream 0.0 km/h" (live bestätigt 2026-09-09).
+    # Jetzt: pro Parameter den jüngsten Nicht-None-Wert über alle gelieferten Slots nehmen.
+    # Die 30-Min-Altersprüfung (v0.9.70) bleibt – bezogen auf den jüngsten beitragenden Slot.
     _now_ts = int(time.time())
+    _PARAMS = ('RR', 'FF', 'FFX', 'DD', 'P', 'RF')
     out = {}
     _verworfen = 0
     for s, p in res.items():
         if not p: continue
-        last = p[-1]
-        _pts = last.get('ts', 0)
-        if _pts and _pts < _now_ts - 1800:
+        merged = {}
+        newest_ts = 0
+        for pt in p:  # p ist chronologisch sortiert (alt → neu)
+            _pt_ts = pt.get('ts', 0) or 0
+            for k in _PARAMS:
+                v = pt.get(k)
+                if v is not None:
+                    merged[k] = v
+                    if _pt_ts > newest_ts:
+                        newest_ts = _pt_ts
+        if not any(merged.get(k) is not None for k in ('RR', 'FF', 'FFX')):
+            continue  # Station hat in keinem Slot brauchbare Messwerte geliefert
+        merged['ts'] = newest_ts or (p[-1].get('ts', 0))
+        if merged['ts'] and merged['ts'] < _now_ts - 1800:
             _verworfen += 1
             continue
-        out[s] = last
+        out[s] = merged
     log.debug(f'TAWES-API (aktuell): {len(out)}/{len(ids)} Stationen mit frischen Messwerten'
               + (f' ({_verworfen} veraltet verworfen)' if _verworfen else ''))
     return out
@@ -1057,15 +1077,14 @@ def fetch_zamg():
 # ---------------------------------------------------------------------------
 # INCA Nowcast
 # ---------------------------------------------------------------------------
-# v0.9.72: Die GeoSphere-Nowcast-API antwortet gelegentlich einzelne Parameter
-# erst nach >12s (beobachtet im Praxisbetrieb, "The read operation timed out").
-# Damit ein einzelner langsamer Parameter nicht die anderen 3 (die pünktlich
-# geliefert haben) auf ihre 0/255-Defaultwerte zurückfallen lässt, wird pro
-# Parameter der letzte erfolgreich abgerufene Wert zwischengespeichert und bei
-# einem Fehlschlag als Fallback verwendet (statt fälschlich "kein Wind"/"kein
-# Regen" zu melden). Der Fehler-Streak-Zähler (siehe run()) bleibt davon
-# unberührt und markiert `status`/`status/inca_ok` weiterhin erst nach 3
-# aufeinanderfolgenden Zyklen mit komplettem INCA-Ausfall.
+# v0.9.72/74: Die GeoSphere-Nowcast-API ist regelmäßig überlastet ("The read operation
+# timed out", HTTP 503 "failure to get a peer from the ring-balancer"). fetch_inca() macht
+# deshalb EINEN kombinierten Abruf (v0.9.74, s.u.). Fehlt ein Parameter in der Antwort,
+# soll das betroffene Feld nicht auf 0/255 zurückfallen (fälschlich "kein Wind"/"kein
+# Regen"), sondern seinen letzten erfolgreich abgerufenen Wert behalten. Dafür wird pro
+# Parameter der letzte gute Wert zwischengespeichert. Der Fehler-Streak-Zähler (siehe
+# run()) bleibt davon unberührt und markiert `status`/`status/inca_ok` erst nach mehreren
+# aufeinanderfolgenden Zyklen mit komplettem INCA-Ausfall (_FAIL_STREAK_LIMIT).
 _inca_last_good = dict(
     ff_jetzt=0.0, fx_jetzt=0.0, fx_max_30min=0.0, fx_max_60min=0.0,
     rr_jetzt=0.0, rr_max_30min=0.0, rr_max_60min=0.0,
@@ -1083,49 +1102,37 @@ _INCA_PARAM_FELDER = {
 }
 
 def fetch_inca():
-    """INCA Nowcast – 4 Parameter PARALLEL abrufen (max ~30s statt 60s bei API-Problemen).
-    URL-Format: lat_lon=LAT%2CLON&parameters={param}&output_format=geojson"""
+    """INCA Nowcast – alle 4 Parameter in EINEM kombinierten Abruf.
+    URL-Format: lat_lon=LAT%2CLON&parameters=ff,fx,rr,pt&output_format=geojson"""
     if not INCA_ENABLED: return {}
     now = datetime.now(tz=timezone.utc)
     n_steps = max(1, INCA_HORIZON // 15)
-    # Baseline = letzte bekannt-gute Werte, NICHT hart 0/255 – ein einzelner
-    # timeoutender Parameter darf die anderen 3 nicht überschreiben (s.o.).
+    # Baseline = letzte bekannt-gute Werte, NICHT hart 0/255 – ein in der Antwort
+    # fehlender Parameter darf die anderen 3 nicht überschreiben (s.o.).
     res = dict(_inca_last_good)
     _fehler = []
     _base = 'https://dataset.api.hub.geosphere.at/v1/timeseries/forecast/nowcast-v1-15min-1km'
 
-    def _req(param):
-        url = f'{_base}?lat_lon={LAT:.6f}%2C{LON:.6f}&parameters={param}&output_format=geojson'
-        # v0.9.72: 15s Timeout + 2 Retries (vorher 12s/1) – Gesamt-Deadline 60s (siehe as_completed)
-        return fetch_json(url, f'INCA {param}', retries=2, timeout=15)
-
-    # Alle 4 API-Calls gleichzeitig starten
-    _raw = {}
-    with ThreadPoolExecutor(max_workers=4) as _ex:
-        _futs = {_ex.submit(_req, p): p for p in ('ff', 'fx', 'rr', 'pt')}
-        try:
-            for _fut in as_completed(_futs, timeout=60):
-                try:
-                    _raw[_futs[_fut]] = _fut.result()
-                except Exception:
-                    pass  # Einzelner API-Fehler: Future-Exception isolieren, andere Calls laufen weiter
-        except Exception:
-            pass  # Timeout: bereits gesammelte Ergebnisse bleiben erhalten
-    for p in ('ff', 'fx', 'rr', 'pt'):
-        if p not in _raw:
-            _raw[p] = None
+    # v0.9.74: EIN kombinierter Abruf statt 4 parallelen Einzel-Calls. Das Live-Log
+    # (2026-09-09) zeigte trotz 15s/2-Retry (v0.9.72) weiter Dauer-Timeouts UND
+    # HTTP 503 "failure to get a peer from the ring-balancer" – 4 gleichzeitige Requests
+    # derselben IP = 4× Last auf die überlastete API. Der Endpoint akzeptiert
+    # parameters=ff,fx,rr,pt in einer Antwort (Struktur identisch zum TAWES-Abruf).
+    # Timeout großzügig wie bei TAWES – der GeoSphere-Hub antwortet unter Last oft erst
+    # nach 15–20 s.
+    url = f'{_base}?lat_lon={LAT:.6f}%2C{LON:.6f}&parameters=ff,fx,rr,pt&output_format=geojson'
+    data = fetch_json(url, 'INCA', retries=2, timeout=25)
+    if not data:
+        log.error('INCA: Alle 4 Parameter fehlgeschlagen (API-Timeout/Fehler)')
+        return None
+    ts_list  = data.get('timestamps', [])
+    _params0 = (data.get('features') or [{}])[0].get('properties', {}).get('parameters', {})
 
     for param in ('ff', 'fx', 'rr', 'pt'):
-        data = _raw[param]
-        if not data:
+        values = _params0.get(param, {}).get('data', [])
+        if not values:
             _fehler.append(param)
             continue
-        ts_list = data.get('timestamps', [])
-        features = data.get('features', [])
-        if not features:
-            _fehler.append(param)
-            continue
-        values = features[0].get('properties', {}).get('parameters', {}).get(param, {}).get('data', [])
         if param == 'ff':
             res['ff_jetzt'] = round(float(values[0]) * 3.6, 1) if values and values[0] is not None else 0.0
         elif param == 'fx':
@@ -1198,7 +1205,7 @@ def fetch_inca():
         log.error('INCA: Alle 4 Parameter fehlgeschlagen')
         return None
     if _fehler:
-        log.warning(f'INCA: {len(_fehler)}/4 Parameter fehlgeschlagen ({", ".join(_fehler)}) – Teildaten verwendet')
+        log.warning(f'INCA: {len(_fehler)}/4 Parameter fehlen in der Antwort ({", ".join(_fehler)}) – letzter guter Wert verwendet')
     fx60 = res['fx_max_60min']
     rr_peak_log = res['rr_max_30min']
     peak_hint = f' (max30: {rr_peak_log})' if rr_peak_log > res['rr_jetzt'] else ''
@@ -1207,7 +1214,7 @@ def fetch_inca():
     for _dbg_param, _dbg_key, _dbg_unit in (('ff','ff_jetzt','km/h'),('fx','fx_max_60min','km/h'),('rr','rr_jetzt','mm/h'),('pt','pt_name','')):
         if _dbg_param not in _fehler:
             try:
-                _vals = _raw[_dbg_param]['features'][0]['properties']['parameters'][_dbg_param]['data'][:4]
+                _vals = _params0.get(_dbg_param, {}).get('data', [])[:4]
                 log.debug(f'[INCA {_dbg_param}] Zeitschritte[0..3]: {_vals} | Resultat: {res[_dbg_key]}{_dbg_unit}')
             except Exception:
                 pass
@@ -1664,11 +1671,11 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
     publish('status', L['status_ok'] if status_msg == 'OK' else L['status_err'].format(v=status_msg), retain=True)
     # v0.9.70: ok-Flags aus dem Fehler-Streak-Zähler (nicht aus dem _api_ok-Flag des
     # gecachten Dicts). So sind status, status/api_fehler und status/*_ok konsistent:
-    # "Fehler" erst nach 3 aufeinanderfolgenden Fehlversuchen – ein einzelner transienter
-    # Timeout erzeugt keine Loxone-Push mehr.
-    zamg_ok  = 1 if (zamg  and _fail_streak['zamg']  < 3) else 0
-    inca_ok  = 1 if (inca  and _fail_streak['inca']  < 3) else 0
-    tawes_ok = 1 if (tawes and _fail_streak['tawes'] < 3) else 0
+    # "Fehler" erst nach mehreren aufeinanderfolgenden Fehlversuchen (_FAIL_STREAK_LIMIT) –
+    # ein einzelner transienter Timeout erzeugt keine Loxone-Push mehr.
+    zamg_ok  = 1 if (zamg  and _fail_streak['zamg']  < _FAIL_STREAK_LIMIT['zamg'])  else 0
+    inca_ok  = 1 if (inca  and _fail_streak['inca']  < _FAIL_STREAK_LIMIT['inca'])  else 0
+    tawes_ok = 1 if (tawes and _fail_streak['tawes'] < _FAIL_STREAK_LIMIT['tawes']) else 0
     publish('status/zamg_ok',         zamg_ok)
     publish('status/inca_ok',         inca_ok)
     publish('status/tawes_ok',        tawes_ok)
@@ -2078,12 +2085,12 @@ def run():
                     mqtt_connect()
 
             status = 'OK'
-            _api_fehler = []   # gefüllt erst ab 3 aufeinanderfolgenden Fehlversuchen pro Quelle
+            _api_fehler = []   # gefüllt erst ab _FAIL_STREAK_LIMIT[q] aufeinanderfolgenden Fehlversuchen
             zamg_fresh = inca_fresh = tawes_fresh = False
 
             def _quelle_fehler(q):
                 _fail_streak[q] += 1
-                if _fail_streak[q] >= 3:
+                if _fail_streak[q] >= _FAIL_STREAK_LIMIT[q]:
                     _api_fehler.append(f'{q.upper()} API Fehler')
 
             # ZAMG – konfiguriertes Intervall (Standard: INTERVAL, min 60s)

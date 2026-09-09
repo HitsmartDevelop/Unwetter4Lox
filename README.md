@@ -457,9 +457,11 @@ Nachricht: notification/alle
 
 **MQTT-Robustheit:** paho-mqtt `loop_start()` + `reconnect_delay_set(30s, 300s)` sorgen für automatische Wiederverbindung mit sanftem Exponential-Backoff (kein Reconnect-Sturm bei Broker-Ausfall). Der Daemon registriert sich im Broker unter dem lesbaren Namen `Unwetter4Lox-{hostname}` (sichtbar in MQTT Explorer, `ss -tp` und `ps`). keepalive=120s erkennt zombie TCP-Verbindungen automatisch. Ein Hard-Reset greift nur wenn die Verbindung länger als 10 Minuten unterbrochen ist. Der Merker eines Status-Topics wird nur fortgeschrieben wenn die Veröffentlichung erfolgreich war – geht ein Publish bei kurzem Verbindungsabriss verloren, wird er im nächsten Zyklus wiederholt.
 
-**API-Fehler-Toleranz:** Ein einzelner Timeout oder Serverfehler bei GeoSphere/ZAMG löst noch keine Fehlermeldung aus – der Abruf wird 1–2× wiederholt, und `Status` meldet einen API-Fehler erst nach drei erfolglosen Versuchen in Folge. Bis dahin werden die zuletzt erfolgreich abgerufenen Daten weiterverwendet.
+**API-Fehler-Toleranz:** Ein einzelner Timeout oder Serverfehler bei GeoSphere/ZAMG löst noch keine Fehlermeldung aus – der Abruf wird 1–2× wiederholt, und `Status` meldet einen API-Fehler erst nach mehreren erfolglosen Versuchen in Folge (INCA etwas toleranter als ZAMG/TAWES, da die GeoSphere-Nowcast-API zeitweise überlastet ist). Bis dahin werden die zuletzt erfolgreich abgerufenen Daten weiterverwendet. Fehlt bei INCA nur ein einzelner Parameter in der Antwort, behält dieser seinen zuletzt gültigen Wert, statt auf 0 zu fallen.
 
-**INCA Parallel-Abruf:** Die 4 INCA API-Parameter (ff, fx, rr, pt) werden gleichzeitig abgerufen.
+**INCA-Abruf:** Alle vier INCA-Parameter (ff, fx, rr, pt) werden in einem einzigen kombinierten API-Aufruf geholt – schonender für die oft überlastete GeoSphere-API als mehrere gleichzeitige Einzelabrufe.
+
+**TAWES-Messwerte:** Der GeoSphere-`current`-Endpoint liefert die letzten zwei 10-Minuten-Slots. Da die Stationen zeitversetzt melden, führt das Plugin beide Slots je Station und Messgröße zum jeweils jüngsten vorhandenen Wert zusammen – so fallen keine Stationen aus, nur weil sie im allerneuesten Slot noch nicht gemeldet haben.
 
 ### TAWES – So funktioniert es
 

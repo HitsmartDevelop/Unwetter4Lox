@@ -1,6 +1,10 @@
 ## 📌 Projekt-Status
-- **Version:** 0.9.73 (`HitMachine[bot]`-Commit, Issue #3: Release-ZIP wurde nie gebaut) | `git push` noch offen
-- **Offenes Thema `@hitmachine`:** Langzeittest v0.9.70/v0.9.72 → danach v1.0.0-Release. Als Testfall für das Hitmachine-Projekt verwendbar (Details unten unter „Was noch aussteht" + „v1.0.0 Roadmap").
+- **Version:** 0.9.74 (Live-Log-Audit 2026-09-09: INCA-Timeouts + leerer TAWES-Windkegel) | ZIP gebaut, **noch nicht gepusht**
+- **Offenes Thema `@hitmachine`:** Langzeittest → danach v1.0.0-Release. Als Testfall für das Hitmachine-Projekt verwendbar (Details unten unter „Was noch aussteht" + „v1.0.0 Roadmap").
+- **v0.9.74 (2026-09-09, Live-Log LoxBerry 10.0.0.157):** Zwei im echten Log/live bestätigte Bugs:
+  1. **INCA-Dauertimeouts trotz v0.9.72.** Log zeigte weiter `The read operation timed out` + `HTTP 503 – failure to get a peer from the ring-balancer`. Ursache: 4 parallele Requests derselben IP. Fix: **ein** kombinierter Abruf `parameters=ff,fx,rr,pt`, Timeout 25s, retries=2; `ThreadPoolExecutor` raus. `_inca_last_good`-Cache aus v0.9.72 bleibt (fehlender Parameter → letzter guter Wert). INCA-Fehler-Streak 3→4 (`_FAIL_STREAK_LIMIT`).
+  2. **Leerer TAWES-Windkegel.** `current`-Endpoint liefert 2 Zehn-Minuten-Slots, Stationen melden zeitversetzt; Code nahm `p[-1]` → ~50 % „keine Daten", `wind_upstream_kmh=0`. Fix: beide Slots je Station+Parameter zum jüngsten Nicht-None-Wert mergen (`fetch_tawes_data`).
+  - Tests: `TestIncaTimeoutResilienz` auf Kombi-Abruf umgestellt, `TestTawesMehrslotMerge` neu. `gh` hier nicht authentifiziert → kein Issue.
 - **v0.9.73 (2026-09-08, Issue #3):** Kein Release-ZIP wurde je erzeugt – `.github/workflows/release.yml` brach bei jedem `v*`-Tag-Push am Schritt `chmod +x create-plugin-zip.sh` ab, da diese Datei laut `.gitignore` eine lokale, nicht versionierte Entwickler-Hilfsdatei ist und im CI-Checkout nie existierte. Fix: Aufruf + Referenz auf `create-plugin-zip.sh` entfernt – der Workflow enthält die komplette Staging-/ZIP-Logik ohnehin bereits selbst. Lokal mit identischer Logik nachgebaut und verifiziert (42 Dateien, gültiges ZIP).
 - **v0.9.72 (2026-09-07, Issue #3):** Im Live-Betrieb traten laufend `HTTP INCA ff/fx/rr/pt: The read operation timed out` auf (GeoSphere Nowcast-API antwortet einzelne Parameter gelegentlich erst nach >12s). Fix: `fetch_json` für INCA jetzt 15s Timeout + 2 Retries (Gesamt-Deadline 60s, vorher 12s/1/35s) UND `fetch_inca()` initialisiert `res` aus einem `_inca_last_good`-Cache statt hart 0/255 – ein einzelner timeoutender Parameter überschreibt die 3 erfolgreichen nicht mehr mit Fehlwerten (KRITISCH, war ein latenter Bug: Alarme konnten durch einen einzelnen Timeout verschwinden). 114 Tests grün.
 - **Letzter Stand (2026-08-29):** Multi-Agenten-Audit → v0.9.70. Drei Problemklassen behoben:
@@ -161,6 +165,14 @@
 
 ## 🛠️ Aktueller Fokus
 
+**v0.9.74 – abgeschlossen 2026-09-09 (Live-Log-Audit LoxBerry 10.0.0.157):**
+- **INCA:** `fetch_inca()` macht jetzt **einen** `fetch_json(url, 'INCA', retries=2, timeout=25)` mit `parameters=ff,fx,rr,pt`. `ThreadPoolExecutor`/`as_completed`-Import entfernt. Parsen über `_params0 = data['features'][0]['properties']['parameters']`. Der `_inca_last_good`-Cache + `_INCA_PARAM_FELDER` aus v0.9.72 bleiben unverändert – fehlt ein Parameter in der kombinierten Antwort, behält das betroffene Feld den letzten guten Wert. Kombi-Endpoint live verifiziert (Struktur wie TAWES).
+- **TAWES:** `fetch_tawes_data()` current-Pfad: statt `last = p[-1]` werden alle gelieferten Slots je Station und Parameter (`RR/FF/FFX/DD/P/RF`) zum jüngsten Nicht-None-Wert gemerged; `merged['ts']` = jüngster beitragender Slot; 30-Min-Altersgrenze bleibt.
+- **Fehler-Streak:** neues `_FAIL_STREAK_LIMIT = {'zamg':3,'inca':4,'tawes':3}`, verwendet in `publish_all()` und `run()._quelle_fehler()`.
+- **Version:** daemon `DAEMON_VERSION` + `plugin.cfg` → 0.9.74 (bot hatte `DAEMON_VERSION` bei v0.9.73 auf 0.9.72 vergessen). Docs (CLAUDE.md APIs + INCA/TAWES-Abschnitte, README, CHANGELOG) angepasst.
+- **Tests:** `TestIncaTimeoutResilienz` auf Kombi-Abruf umgestellt (ein Call, 25s/2 Retries; fehlender Parameter → `_inca_last_good`), `TestTawesMehrslotMerge` neu.
+- **Nächste Schritte:** `.\build_zip.ps1 -Version 0.9.74` (erledigt), auf LoxBerry installieren, im Live-Log prüfen: (a) keine `HTTP INCA … timed out`-Flut mehr, (b) `TAWES-API (aktuell): N/M Stationen` – N nahe M, (c) Windkegel im UI zeigt wieder Böen. `git push origin master`.
+
 **v0.9.70 – abgeschlossen 2026-08-29 (Multi-Agenten-Audit):**
 - **Gate-Logik:** `publish()` liefert bei getrenntem MQTT `False`; `_prev_alarm_gesamt`/`_prev_zusammenfassung`/`_prev_notif_*` werden jetzt NUR bei `publish()==True` fortgeschrieben. `alarm/zusammenfassung` zusätzlich Inhalts-Gate + 30-Min-Heartbeat + `first`-Resync. `notification/alle` ebenfalls `first`-Resync. Bei `alarm==0` leerer String statt `'–'`.
 - **`save_state()`** bereinigt NaN/Inf rekursiv zu `null` (vorher: eine NaN killte die ganze State-Datei → alter alarm.gesamt bei Neustart).
@@ -259,6 +271,7 @@
 
 ## 📋 Versionshistorie (ab v0.9.40)
 
+- **v0.9.74:** Live-Log-Audit. INCA: 1 kombinierter API-Call (`parameters=ff,fx,rr,pt`, Timeout 25s, retries=2) statt 4 paralleler Einzel-Calls – behebt die trotz v0.9.72 weiter auftretenden Dauer-Timeouts + HTTP 503 „ring-balancer". `_inca_last_good`-Cache bleibt. TAWES `current`: die 2 gelieferten 10-Min-Slots werden pro Station+Parameter zum jüngsten Nicht-None-Wert gemerged (vorher `p[-1]` → ~50% Stationen „keine Daten" → leerer Windkegel). INCA-Fehler-Streak 3→4.
 - **v0.9.73:** (`HitMachine[bot]`, Issue #3) Release-ZIP wurde nie gebaut: `.github/workflows/release.yml` scheiterte bei jedem `v*`-Tag-Push an `chmod +x create-plugin-zip.sh` (Datei laut `.gitignore` bewusst nicht versioniert, im CI-Checkout nie vorhanden). Aufruf + Referenz entfernt – Workflow hat die Staging-/ZIP-Logik bereits selbst. 117 Tests grün (keine Codeänderung, nur CI-Workflow).
 - **v0.9.72:** (Issue #3) Wiederkehrende INCA-Timeouts behoben: `fetch_json` für INCA 12s/1 Retry → 15s/2 Retries (Deadline 35s→60s); `fetch_inca()` behält bei Ausfall eines einzelnen Parameters (ff/fx/rr/pt) den zuletzt erfolgreich abgerufenen Wert (`_inca_last_good`-Cache) statt auf 0.0/255 zurückzufallen – vorher konnte ein einzelner Timeout Alarme unbemerkt verschwinden lassen. 114 Tests grün.
 - **v0.9.71:** (`HitMachine[bot]`, Issue #2) Regressionstests `TestZusammenfassungGate` in `tests/test_daemon.py` – sichern den v0.9.70-Fix ab (Leerstring-Publish beim Start / bei Alarm-Ende / per Heartbeat; Gate-State nicht fortgeschrieben bei fehlgeschlagenem Publish). Keine Änderung am Fix selbst. 103 Tests grün.

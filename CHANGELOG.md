@@ -5,6 +5,36 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.74] – 2026-09-09
+
+### Behoben – INCA-API-Timeouts (Live-Log-Audit)
+- Trotz v0.9.72 (15 s / 2 Retries pro Parameter) zeigte das echte LoxBerry-Log weiter im
+  Minutentakt `HTTP INCA …: The read operation timed out` und zusätzlich
+  `HTTP 503 – failure to get a peer from the ring-balancer` (GeoSphere-Loadbalancer unter
+  Last). Ursache: vier gleichzeitige Requests derselben IP = 4× Last auf eine ohnehin
+  überlastete API. Mehr Timeout/Retries lösen das nicht.
+- **Jetzt: ein einziger kombinierter Abruf** `parameters=ff,fx,rr,pt` (Timeout 25 s,
+  2 Retries) – dieselbe robuste Logik wie beim TAWES-Abruf. Der `_inca_last_good`-Cache
+  aus v0.9.72 bleibt: fehlt ein Parameter in der Antwort, behält das betroffene Feld
+  seinen letzten guten Wert.
+- INCA-Fehler-Streak von 3 auf 4 Zyklen erhöht (`_FAIL_STREAK_LIMIT`) – eine kurze Lücke
+  in einer 60-Minuten-Vorhersage ist kein meldenswerter Ausfall.
+
+### Behoben – zu wenige TAWES-Stationen im Windkegel
+- Der `current`-Endpoint von `tawes-v1-10min` liefert die **letzten zwei** 10-Minuten-Slots.
+  Die Stationen melden zeitversetzt: etwa die Hälfte hat nur im ersten Slot Messwerte, der
+  Rest nur im zweiten. Der Daemon nahm starr den neueren Slot (`p[-1]`) → rund die Hälfte
+  der Stationen erschien als „keine Daten", der Windkegel war chronisch unterbesetzt und
+  „Max. Böen upstream" stand auf 0,0 km/h (live bestätigt gegen die API).
+- Jetzt: die beiden Slots werden je Station und Parameter zum jüngsten vorhandenen Messwert
+  zusammengeführt. Die 30-Minuten-Altersgrenze für Datenpunkte bleibt.
+
+### Tests
+- `TestIncaTimeoutResilienz` auf den Kombi-Abruf umgestellt (ein Call, 25 s/2 Retries;
+  fehlender Parameter → `_inca_last_good`). Neu: `TestTawesMehrslotMerge`. Suite grün.
+
+---
+
 ## [0.9.73] – 2026-09-08
 
 ### Behoben – Release-ZIP wurde nie gebaut (Issue #3)

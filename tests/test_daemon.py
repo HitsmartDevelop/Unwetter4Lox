@@ -1131,15 +1131,14 @@ class TestZusammenfassungGate(unittest.TestCase):
 
 
 # ===========================================================================
-# TEST: fetch_inca() Timeout-Resilienz (Issue #3 / v0.9.72)
+# TEST: fetch_inca() Timeout-Resilienz (Issue #3 / v0.9.72, Kombi-Abruf v0.9.74)
 # ===========================================================================
 class TestIncaTimeoutResilienz(unittest.TestCase):
-    """Im Praxisbetrieb timeouten einzelne INCA-Parameter (ff/fx/rr/pt) regelmäßig,
-    während die anderen 3 im selben Zyklus erfolgreich antworten. fetch_inca() darf
-    dabei NICHT die Felder des gescheiterten Parameters auf 0.0/255 zurücksetzen -
-    das würde reale Messwerte (z.B. aktueller Wind) durch einen reinen Netzwerkfehler
-    verfälschen. Stattdessen muss der zuletzt erfolgreich abgerufene Wert erhalten
-    bleiben (`_inca_last_good`-Cache)."""
+    """v0.9.74: fetch_inca() macht EINEN kombinierten Abruf (parameters=ff,fx,rr,pt).
+    Fehlt ein Parameter in der Antwort, darf fetch_inca() dessen Felder NICHT auf
+    0.0/255 zurücksetzen – das würde reale Messwerte (z.B. aktueller Wind) verfälschen.
+    Stattdessen muss der zuletzt erfolgreich abgerufene Wert erhalten bleiben
+    (`_inca_last_good`-Cache)."""
 
     def setUp(self):
         D.REGEN_ALARM = 10.0
@@ -1166,75 +1165,116 @@ class TestIncaTimeoutResilienz(unittest.TestCase):
         )
 
     @staticmethod
-    def _resp(param, values, ts=None):
-        ts = ts or ['2026-09-06T12:00:00Z'] * len(values)
+    def _combined(params, ts=None):
+        """Kombinierte INCA-Antwort (v0.9.74): parameters=ff,fx,rr,pt in EINER Response.
+        `params` = {'ff': [...], 'fx': [...], ...}; fehlt ein Key, fehlt der Parameter
+        in der Antwort (simuliert einen von der API nicht gelieferten Parameter)."""
+        n = max((len(v) for v in params.values()), default=1)
+        ts = ts or ['2026-09-06T12:00:00Z'] * n
         return {'timestamps': ts,
-                'features': [{'properties': {'parameters': {param: {'data': values}}}}]}
+                'features': [{'properties': {'parameters': {
+                    k: {'data': v} for k, v in params.items()}}}]}
 
-    def test_fetch_json_mit_erhoehtem_timeout_und_retries_aufgerufen(self):
-        """v0.9.72: 12s/1 Retry → 15s/2 Retries – die GeoSphere-API braucht im
-        Praxisbetrieb regelmäßig länger als 12s."""
+    def test_ein_kombinierter_call_mit_timeout_25_retries_2(self):
+        """v0.9.74: statt 4 paralleler Einzel-Calls ein kombinierter Abruf
+        parameters=ff,fx,rr,pt mit 25s Timeout und 2 Retries."""
         calls = []
         def _fake(url, provider, retries=2, timeout=15):
-            calls.append((retries, timeout))
-            return self._resp(provider.split()[-1], [1.0])
+            calls.append((url, retries, timeout))
+            return self._combined({'ff': [1.0], 'fx': [1.0], 'rr': [0.0], 'pt': [1]})
         with patch.object(D, 'fetch_json', side_effect=_fake):
             D.fetch_inca()
-        self.assertEqual(len(calls), 4)
-        for retries, timeout in calls:
-            self.assertEqual(retries, 2)
-            self.assertEqual(timeout, 15)
+        self.assertEqual(len(calls), 1, "INCA muss EINEN kombinierten API-Call machen")
+        url, retries, timeout = calls[0]
+        self.assertIn('parameters=ff,fx,rr,pt', url)
+        self.assertEqual(retries, 2)
+        self.assertEqual(timeout, 25)
 
-    def test_einzelner_timeout_behaelt_letzten_guten_wert(self):
-        """ff timeoutet (fetch_json -> None), fx/rr/pt liefern frische Daten."""
-        def _fake_zyklus1(url, provider, retries=2, timeout=15):
-            if provider.endswith('ff'): return self._resp('ff', [10.0])   # 36 km/h
-            if provider.endswith('fx'): return self._resp('fx', [20.0])
-            if provider.endswith('rr'): return self._resp('rr', [5.0])
-            if provider.endswith('pt'): return self._resp('pt', [1])
-            return None
-        with patch.object(D, 'fetch_json', side_effect=_fake_zyklus1):
+    def test_fehlender_parameter_behaelt_letzten_guten_wert(self):
+        """Zyklus 1 liefert ff; Zyklus 2 enthält ff NICHT in der Antwort → ff bleibt
+        beim letzten guten Wert statt auf 0.0 zu fallen."""
+        with patch.object(D, 'fetch_json', return_value=self._combined(
+                {'ff': [10.0], 'fx': [20.0], 'rr': [5.0], 'pt': [1]})):
             r1 = D.fetch_inca()
         self.assertEqual(r1['ff_jetzt'], 36.0)
 
-        def _fake_zyklus2(url, provider, retries=2, timeout=15):
-            if provider.endswith('ff'): return None   # Timeout in diesem Zyklus
-            if provider.endswith('fx'): return self._resp('fx', [25.0])
-            if provider.endswith('rr'): return self._resp('rr', [6.0])
-            if provider.endswith('pt'): return self._resp('pt', [1])
-            return None
-        with patch.object(D, 'fetch_json', side_effect=_fake_zyklus2):
+        with patch.object(D, 'fetch_json', return_value=self._combined(
+                {'fx': [25.0], 'rr': [6.0], 'pt': [1]})):   # ff fehlt in der Antwort
             r2 = D.fetch_inca()
-        # ff bleibt beim letzten guten Wert statt auf 0.0 zu fallen
-        self.assertEqual(r2['ff_jetzt'], 36.0)
-        # fx/rr wurden erfolgreich aktualisiert
+        self.assertEqual(r2['ff_jetzt'], 36.0)              # letzter guter Wert
         self.assertEqual(r2['fx_jetzt'], 25.0 * 3.6)
         self.assertEqual(r2['rr_jetzt'], 6.0)
 
     def test_erfolgreicher_abruf_setzt_regen_eta_korrekt_zurueck(self):
         """Ein erfolgreicher rr-Abruf ohne Regensignal muss eine ältere Regen-ETA
-        löschen - der Fallback-Cache darf nur bei FEHLSCHLAG greifen, nicht bei
-        einem echten neuen (negativen) Messergebnis."""
-        def _fake_regen(url, provider, retries=2, timeout=15):
-            if provider.endswith('ff'): return self._resp('ff', [1.0])
-            if provider.endswith('fx'): return self._resp('fx', [5.0])
-            if provider.endswith('rr'): return self._resp('rr', [5.0])
-            if provider.endswith('pt'): return self._resp('pt', [1])
-            return None
-        with patch.object(D, 'fetch_json', side_effect=_fake_regen):
+        löschen - der Fallback-Cache darf nur bei FEHLEN des Parameters greifen, nicht
+        bei einem echten neuen (negativen) Messergebnis."""
+        with patch.object(D, 'fetch_json', return_value=self._combined(
+                {'ff': [1.0], 'fx': [5.0], 'rr': [5.0], 'pt': [1]})):
             r1 = D.fetch_inca()
         self.assertNotEqual(r1['minuten_bis_regen'], -1)
 
-        def _fake_kein_regen(url, provider, retries=2, timeout=15):
-            if provider.endswith('ff'): return self._resp('ff', [1.0])
-            if provider.endswith('fx'): return self._resp('fx', [5.0])
-            if provider.endswith('rr'): return self._resp('rr', [0.0])
-            if provider.endswith('pt'): return self._resp('pt', [1])
-            return None
-        with patch.object(D, 'fetch_json', side_effect=_fake_kein_regen):
+        with patch.object(D, 'fetch_json', return_value=self._combined(
+                {'ff': [1.0], 'fx': [5.0], 'rr': [0.0], 'pt': [1]})):
             r2 = D.fetch_inca()
         self.assertEqual(r2['minuten_bis_regen'], -1)
         self.assertEqual(r2['bald_regen'], 0)
+
+    def test_komplett_leere_antwort_gibt_none(self):
+        with patch.object(D, 'fetch_json', return_value=None):
+            self.assertIsNone(D.fetch_inca())
+
+
+# ===========================================================================
+# TEST: fetch_tawes_data() Mehrslot-Merge im 'current'-Endpoint (v0.9.74)
+# ===========================================================================
+class TestTawesMehrslotMerge(unittest.TestCase):
+    """Der GeoSphere-'current'-Endpoint liefert die letzten ZWEI 10-Minuten-Slots.
+    Stationen melden zeitversetzt – die Hälfte hat nur im ersten, der Rest nur im
+    zweiten Slot Werte. fetch_tawes_data() muss beide Slots je Station+Parameter zum
+    jüngsten Nicht-None-Wert zusammenführen (vorher: starr p[-1] → ~50 % der Stationen
+    fielen als 'keine Daten' heraus → leerer Windkegel)."""
+
+    def _iso(self, minutes_ago):
+        from datetime import datetime, timezone, timedelta
+        return (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).strftime('%Y-%m-%dT%H:%MZ')
+
+    def _resp(self, ts):
+        return {
+            'timestamps': ts,
+            'features': [
+                {'properties': {'station': '11254', 'parameters': {
+                    'RR':  {'data': [0.0, None]},  'FF':  {'data': [4.3, None]},
+                    'FFX': {'data': [6.9, None]},  'DD':  {'data': [180, None]},
+                    'P':   {'data': [960, None]},  'RF':  {'data': [80, None]}}}},
+                {'properties': {'station': '11010', 'parameters': {
+                    'RR':  {'data': [None, 0.0]},  'FF':  {'data': [None, 2.6]},
+                    'FFX': {'data': [None, 3.6]},  'DD':  {'data': [None, 90]},
+                    'P':   {'data': [None, 961]},  'RF':  {'data': [None, 75]}}}},
+                {'properties': {'station': '11355', 'parameters': {
+                    'RR':  {'data': [None, None]}, 'FF':  {'data': [None, None]},
+                    'FFX': {'data': [None, None]}, 'DD':  {'data': [None, None]},
+                    'P':   {'data': [None, None]}, 'RF':  {'data': [None, None]}}}},
+            ],
+        }
+
+    def test_station_nur_in_slot0_wird_nicht_verworfen(self):
+        with patch.object(D, 'fetch_json', return_value=self._resp([self._iso(18), self._iso(8)])):
+            out = D.fetch_tawes_data(['11254', '11010', '11355'])
+        self.assertIn('11254', out, "Station mit Werten nur im ersten Slot fehlt (p[-1]-Bug)")
+        self.assertIn('11010', out, "Station mit Werten nur im zweiten Slot fehlt")
+        self.assertEqual(out['11254']['FFX'], 6.9)
+        self.assertEqual(out['11010']['FFX'], 3.6)
+
+    def test_komplett_leere_station_faellt_raus(self):
+        with patch.object(D, 'fetch_json', return_value=self._resp([self._iso(18), self._iso(8)])):
+            out = D.fetch_tawes_data(['11254', '11010', '11355'])
+        self.assertNotIn('11355', out)
+
+    def test_beide_slots_veraltet_verworfen(self):
+        with patch.object(D, 'fetch_json', return_value=self._resp([self._iso(90), self._iso(70)])):
+            out = D.fetch_tawes_data(['11254', '11010', '11355'])
+        self.assertEqual(out, {}, "Datenpunkte älter als 30 Min müssen verworfen werden")
 
 
 # ===========================================================================

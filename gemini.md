@@ -4,12 +4,16 @@
 
 ---
 
-## Aktueller Stand (2026-09-08, nach Claude-Session)
+## Aktueller Stand (2026-09-09, nach Claude-Session)
 
-**Version:** v0.9.73 | `HitMachine[bot]`-Commit (Issue #3, Release-ZIP wurde nie gebaut) | `git push` noch offen
+**Version:** v0.9.74 | ZIP gebaut, **noch nicht gepusht**
 **Versionsregel: KEIN 1.0 bis Langzeitstabilität vom User bestätigt ist!**
 
 Letzte Versionen:
+- **v0.9.74 (2026-09-09, Live-Log-Audit LoxBerry 10.0.0.157):** Zwei live bestätigte Bugs.
+  1. **INCA-Timeouts trotz v0.9.72.** Log zeigte weiter `The read operation timed out` + HTTP 503 „failure to get a peer from the ring-balancer". Ursache: 4 parallele Requests derselben IP = 4× Last. Fix: **ein** kombinierter Abruf `parameters=ff,fx,rr,pt`, `timeout=25`, `retries=2`. `ThreadPoolExecutor`/`as_completed` raus. `_inca_last_good`-Cache aus v0.9.72 bleibt (fehlender Parameter → letzter guter Wert). INCA-Fehler-Streak 3→4 (`_FAIL_STREAK_LIMIT`).
+  2. **Leerer Windkegel.** TAWES-`current` liefert 2 Zehn-Minuten-Slots, Stationen melden zeitversetzt. Code nahm `p[-1]` → ~50 % „keine Daten". Jetzt: beide Slots je Station+Parameter zum jüngsten Nicht-None-Wert mergen (`fetch_tawes_data`).
+  - `TestIncaTimeoutResilienz` auf Kombi-Abruf umgestellt, `TestTawesMehrslotMerge` neu. `gh` hier nicht authentifiziert → kein Issue.
 - **v0.9.73 (2026-09-08, `HitMachine[bot]`, Issue #3):** Kein Release-ZIP wurde je erzeugt – `.github/workflows/release.yml` scheiterte bei jedem `v*`-Tag-Push an `chmod +x create-plugin-zip.sh`. Diese Datei ist laut `.gitignore` bewusst eine lokale, nicht versionierte Entwickler-Hilfsdatei und existierte im CI-Checkout nie; der fehlgeschlagene `chmod` brach den gesamten Release-Job vor dem eigentlichen ZIP-Build ab. Fix: Aufruf + Referenz entfernt, der Workflow enthält die komplette Staging-/ZIP-Logik ohnehin bereits selbst. Lokal mit identischer Logik nachgebaut (42 Dateien, gültiges ZIP) – keine Codeänderung an `daemon.py`, Tests unverändert grün.
 - **v0.9.72 (2026-09-07, `HitMachine[bot]`, Issue #3):** Log zeigte laufend `HTTP INCA ff/fx/rr/pt: The read operation timed out` – GeoSphere-Nowcast-API antwortet einzelne Parameter im Praxisbetrieb gelegentlich erst nach >12s. Fix: `fetch_json` für INCA 15s Timeout + 2 Retries (vorher 12s/1, Gesamt-Deadline 35s→60s). Zusätzlich latenten Bug behoben: `fetch_inca()` initialisierte bei jedem Aufruf alle Felder hart auf 0.0/255 und überschrieb sie nur bei Erfolg – scheiterte nur EIN Parameter (z.B. `ff`), fiel dessen Wert auf 0 zurück, obwohl die anderen 3 Parameter im selben Zyklus erfolgreich neue Daten geliefert hatten. Jetzt `_inca_last_good`-Cache: `res` wird aus dem letzten bekannt-guten Zustand initialisiert, ein Fehlschlag verändert die betroffenen Felder nicht mehr (Erfolg überschreibt weiterhin korrekt, inkl. Rücksetzen transienter Felder wie `minuten_bis_regen`). 114 Tests grün.
 - **v0.9.71 (2026-09-04, `HitMachine[bot]`, Issue #2):** Regressionstests `TestZusammenfassungGate` für das `alarm/zusammenfassung`-Leerstring-/Heartbeat-Gate. Keine Änderung am Fix selbst (der ist in v0.9.70). 103 Tests grün.
@@ -120,10 +124,13 @@ _prev_alarm_gesamt = int(state.get('alarm', {}).get('gesamt', -1))
 ### 8. INCA API URL (häufigste Fehlerquelle!)
 
 ```
-RICHTIG: ?lat_lon=LAT%2CLON&parameters={param}&output_format=geojson
+RICHTIG: ?lat_lon=LAT%2CLON&parameters=ff,fx,rr,pt&output_format=geojson
 FALSCH:  ?lat=LAT&lon=LON (gibt 422 Unprocessable Content)
 ```
-4 separate Aufrufe parallel: param = ff, fx, rr, pt (ThreadPoolExecutor, je eigener try/except!)
+v0.9.74: EIN kombinierter Abruf für alle 4 Parameter (`fetch_json(..., retries=2, timeout=25)`),
+kein ThreadPoolExecutor mehr. Antwortstruktur wie TAWES: `features[0].properties.parameters.{ff,fx,rr,pt}.data`.
+Fehlt ein Parameter → `_fehler`-Liste + `_inca_last_good`-Fallback; `data` komplett leer → `return None`.
+NICHT auf 4 parallele Einzel-Calls zurückändern (produzierte Dauer-Timeouts + HTTP 503).
 
 ### 9. INCA Feldnamen (KRITISCH!)
 
@@ -167,9 +174,9 @@ if t.timestamp() <= ...: ...         # FALSCH (AttributeError)
 
 ## Was noch aussteht — `@hitmachine` (offenes Thema, Testfall für das Hitmachine-Projekt)
 
-- `git push origin master` manuell ausführen (`unwetter4Lox-V.0.9.70.zip` ist gebaut)
-- v0.9.70 auf LoxBerry installieren + Langzeittest (Details in AGENTS.md „Was noch aussteht")
-- Live-Befund 2026-08-29: Daemon stabil, aber `alarm/zusammenfassung` hing ~3 h auf altem Text; INCA-API-Timeouts alle 15–30 min → beides in v0.9.70 gefixt
+- `git push origin master` (`unwetter4Lox-V.0.9.74.zip` ist gebaut)
+- v0.9.74 auf LoxBerry installieren + Langzeittest
+- Live-Befund 2026-09-09 (v0.9.72/73 im Betrieb): INCA-Timeouts im Minutentakt + HTTP 503, TAWES-Windkegel chronisch leer → beides in v0.9.74 gefixt (Kombi-Abruf, Mehrslot-Merge). Im Log prüfen: keine `HTTP INCA … timed out`-Flut mehr; `TAWES-API (aktuell): N/M` mit N nahe M.
 
 ## → v1.0.0 Roadmap — `@hitmachine`
 

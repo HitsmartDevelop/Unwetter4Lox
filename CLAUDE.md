@@ -2,9 +2,10 @@
 
 LoxBerry-Plugin: Österreichische Unwetterwarnungen (GeoSphere Austria API + INCA Nowcast + TAWES 360°) → MQTT → Loxone Miniserver.
 
-**Aktuelle Version: 0.9.73** *(bleibt bei 0.9.x bis Langzeitstabilität bestätigt – kein 1.0 ohne User-Freigabe!)*
-*v0.9.73 (HitMachine[bot], Issue #3): Release-ZIP wurde nie gebaut – `.github/workflows/release.yml` brach bei jedem Tag-Push an `chmod +x create-plugin-zip.sh` ab, da diese Datei laut `.gitignore` eine lokale, nicht versionierte Hilfsdatei ist und im CI-Checkout nie existierte. Aufruf + Referenz entfernt, Workflow hat die Staging-/ZIP-Logik ohnehin bereits selbst.*
-*v0.9.72 (HitMachine[bot], Issue #3): wiederkehrende INCA-Timeouts behoben – `fetch_json` Timeout/Retries erhöht (12s/1 → 15s/2) UND ein einzelner timeoutender INCA-Parameter (ff/fx/rr/pt) setzt seine Felder nicht mehr auf 0/255 zurück, sondern behält den zuletzt erfolgreich abgerufenen Wert (`_inca_last_good`-Cache) – siehe "INCA Feldnamen" unten.*
+**Aktuelle Version: 0.9.74** *(bleibt bei 0.9.x bis Langzeitstabilität bestätigt – kein 1.0 ohne User-Freigabe!)*
+*v0.9.74 (Log-Audit 2026-09-09): INCA jetzt EIN kombinierter API-Call (`parameters=ff,fx,rr,pt`, Timeout 25s, retries=2) statt 4 paralleler Einzel-Calls – behebt die im Live-Log weiter auftretenden Dauer-Timeouts + HTTP 503 „ring-balancer" (4 gleichzeitige Requests = 4× Last). `_inca_last_good`-Cache aus v0.9.72 bleibt. TAWES `current`-Endpoint: die 2 gelieferten 10-Min-Slots werden pro Station+Parameter zum jüngsten Nicht-None-Wert gemerged (vorher `p[-1]` → ~50% der Stationen fielen als „keine Daten" raus → leerer Windkegel). INCA-Fehler-Streak 3→4 (`_FAIL_STREAK_LIMIT`).*
+*v0.9.73 (HitMachine[bot], Issue #3): Release-ZIP wurde nie gebaut – `.github/workflows/release.yml` brach bei jedem Tag-Push an `chmod +x create-plugin-zip.sh` ab (laut `.gitignore` lokale Hilfsdatei, im CI-Checkout nie da). Aufruf + Referenz entfernt.*
+*v0.9.72 (HitMachine[bot], Issue #3): INCA-Timeout-Erstfix – `_inca_last_good`-Cache (fehlender Parameter behält letzten guten Wert). Der Kombi-Call-Ansatz in v0.9.74 baut darauf auf.*
 
 ### 🎯 Roadmap → v1.0.0 (öffentliches GitHub-Release) — `@hitmachine`
 *(Offenes Thema, als Testfall für das Hitmachine-Projekt markiert.)*
@@ -38,12 +39,13 @@ LoxBerry-Plugin: Österreichische Unwetterwarnungen (GeoSphere Austria API + INC
 
 ### APIs (KRITISCH – URL-Parameter genau beachten!)
 - **ZAMG:** `https://warnungen.zamg.at/wsapp/api/getWarningsForCoords?lat=LAT&lon=LON&lang=de`
-- **INCA:** `https://dataset.api.hub.geosphere.at/v1/timeseries/forecast/nowcast-v1-15min-1km?lat_lon=LAT%2CLON&parameters={param}&output_format=geojson`
+- **INCA:** `https://dataset.api.hub.geosphere.at/v1/timeseries/forecast/nowcast-v1-15min-1km?lat_lon=LAT%2CLON&parameters=ff,fx,rr,pt&output_format=geojson`
   - ⚠️ `lat_lon=LAT%2CLON` (URL-encoded Komma!) – NICHT `lat=LAT&lon=LON` (gibt 422!)
-  - ⚠️ 4 **separate** API-Aufrufe: `param` = `ff`, `fx`, `rr`, `pt` einzeln
+  - ⚠️ **EIN kombinierter Abruf** für alle 4 Parameter (`parameters=ff,fx,rr,pt`), `fetch_json(..., retries=2, timeout=25)` (v0.9.74). NICHT auf 4 parallele Einzel-Calls zurückändern – das produzierte im Live-Log Dauer-Timeouts + HTTP 503 „failure to get a peer from the ring-balancer" (Überlast).
   - ⚠️ `output_format=geojson` beibehalten
-  - ⚠️ Partial-Failure-Safe: pro Future eigener try/except – ein gescheiterter Call lässt die anderen 3 laufen
+  - Antwortstruktur wie TAWES: `features[0].properties.parameters.{ff,fx,rr,pt}.data`. Fehlt ein Parameter → `_fehler`-Liste, `_inca_last_good`-Cache liefert den letzten guten Wert; `data`/Antwort komplett leer → `return None`.
 - **TAWES current:** `...station/current/tawes-v1-10min?parameters=RR,FF,FFX,DD,P,RF&{station_ids}&output_format=geojson`
+  - ⚠️ Liefert die **letzten 2** 10-Min-Slots. Stationen melden zeitversetzt → `fetch_tawes_data()` merged beide Slots je Station+Parameter zum jüngsten Nicht-None-Wert (v0.9.74). NICHT auf `last = p[-1]` zurückändern – das war die Ursache für den leeren Windkegel.
 - **TAWES historical:** `...historical/tawes-v1-10min?...&start=YYYY-MM-DDTHH:MMZ&end=YYYY-MM-DDTHH:MMZ&output_format=geojson` (beide + Z-Suffix!)
 - **Geocoding:** Nominatim via `ajax.php`
 
@@ -148,17 +150,15 @@ Standard LoxBerry Tags (`<OK>`, `<ERR>`, `<LOGSTART>`, etc.) sind zwingend für 
 - **Hard-Reset-Cooldown:** `_last_hard_reset` (global) – `mqtt_connect()` höchstens alle 15 Min (Cooldown 900s)
 - **Startup:** pgrep nach anderen Instanzen + SIGTERM – verhindert Duplikat-Instanz
 
-### INCA Parallel-Abruf (v0.9.9 + v0.9.48 + v0.9.70 + v0.9.72)
-- `from concurrent.futures import ThreadPoolExecutor, as_completed` ist bereits importiert
-- fetch_inca() ruft ff/fx/rr/pt gleichzeitig ab (ThreadPoolExecutor, max_workers=4)
-- Pro Future `fetch_json(..., retries=2, timeout=15)`, `as_completed` Gesamt-Deadline 60s (v0.9.72, vorher 1/12s/35s – GeoSphere Nowcast antwortet im Praxisbetrieb regelmäßig erst nach >12s)
-- **Pro Future eigener try/except** – ein gescheiterter Call bricht die anderen NICHT ab (v0.9.48 Fix!)
-- Bei Fehler: fehlendes Ergebnis = None → _fehler Liste
-- **`_inca_last_good` Cache (v0.9.72, KRITISCH!):** `fetch_inca()` initialisiert `res` NICHT mehr hart auf `0.0`/`255`, sondern aus `dict(_inca_last_good)`. Scheitert nur EIN Parameter (z.B. `ff` timeout, `fx`/`rr`/`pt` OK), behält das jeweilige Feld den zuletzt erfolgreich abgerufenen Wert statt auf 0/255 zu springen (vorheriger Bug: ein einzelner Timeout ließ z.B. `ff_jetzt` auf 0.0 fallen, obwohl Wind real weiterblies). `_INCA_PARAM_FELDER` mappt Parameter → betroffene `res`-Keys; der Cache wird NUR bei erfolgreichem Parse dieses Parameters aktualisiert. Transiente "in diesem Zyklus erkannt"-Felder (`minuten_bis_regen`, `bald_regen`, `pt_bald`, `pt_bald_name`, `bald_hagel`, `bald_graupel`) werden bei jedem ERFOLGREICHEN Abruf explizit zurückgesetzt bevor sie neu gesucht werden – sonst würde eine alte Regen-ETA nach Wegfall des Signals hängen bleiben.
+### INCA Kombi-Abruf (v0.9.74 – vorher „Parallel-Abruf" v0.9.9–v0.9.72)
+- fetch_inca() macht **einen** `fetch_json(url, 'INCA', retries=2, timeout=25)` mit `parameters=ff,fx,rr,pt`. Kein ThreadPoolExecutor mehr.
+- Grund: Live-Log 2026-09-09 zeigte trotz v0.9.72 (15s/2 Retry) weiter „read operation timed out" + HTTP 503 „ring-balancer". 4 gleichzeitige Requests derselben IP = 4× Last.
+- Parsen: `_params0 = data['features'][0]['properties']['parameters']`, dann pro `param` `_params0.get(param, {}).get('data', [])`. Leer/fehlend → `_fehler`-Liste. `data` komplett leer → `return None`.
+- **`_inca_last_good` Cache (v0.9.72, KRITISCH – bleibt!):** `res` wird aus `dict(_inca_last_good)` initialisiert, NICHT hart auf `0.0`/`255`. Fehlt ein Parameter in der (kombinierten) Antwort, behält das betroffene Feld den zuletzt erfolgreich abgerufenen Wert. `_INCA_PARAM_FELDER` mappt Parameter → betroffene `res`-Keys; Cache-Update NUR bei erfolgreichem Parse. Transiente „in diesem Zyklus erkannt"-Felder (`minuten_bis_regen`, `bald_regen`, `pt_bald`, `pt_bald_name`, `bald_hagel`, `bald_graupel`) werden bei jedem ERFOLGREICHEN Abruf explizit zurückgesetzt, bevor sie neu gesucht werden.
 
-### API-Fehler-Toleranz (v0.9.70)
+### API-Fehler-Toleranz (v0.9.70, Streak-Limits v0.9.74)
 - `fetch_json(url, provider, retries=2, timeout=22)` – 1–2 Retries mit Backoff bei Timeout/5xx/429; 4xx (außer 429) → sofort abbrechen
-- **Fehler-Streak pro Quelle:** `_fail_streak = {'zamg':0,'inca':0,'tawes':0}` – `status`, `status/api_fehler`, `status/*_ok` melden "Fehler" erst ab **3 aufeinanderfolgenden** Fehlversuchen; bei Erfolg Reset. Bis dahin: alte Daten weiterverwenden, `status='OK'`.
+- **Fehler-Streak pro Quelle:** `_fail_streak = {'zamg':0,'inca':0,'tawes':0}`, Limits `_FAIL_STREAK_LIMIT = {'zamg':3,'inca':4,'tawes':3}` – `status`, `status/api_fehler`, `status/*_ok` melden "Fehler" erst ab so vielen aufeinanderfolgenden Fehlversuchen; bei Erfolg Reset. INCA höher, weil die GeoSphere-Nowcast-API notorisch flakey ist. Bis dahin: alte Daten weiterverwenden, `status='OK'`.
 - Deaktivierte Quellen (`*_ENABLED=0`) melden nie einen Fehler.
 
 ### Linreg-Slope (v0.9.48 Fix – KRITISCH!)
@@ -196,6 +196,9 @@ TAWES API liefert `RR` in **mm/10min** (nicht mm/h!). Intern mit ×6 umgerechnet
 
 ### TAWES Cache
 `run()` löscht `tawes_stations.json` beim Daemon-Start automatisch. Stationen werden immer frisch geladen.
+
+### TAWES `current`-Endpoint: Mehrslot-Merge (v0.9.74 – KRITISCH!)
+`station/current/tawes-v1-10min` liefert die **letzten 2** 10-Min-Slots. Stationen melden zeitversetzt → ~50 % haben nur im ersten Slot Werte, der Rest nur im zweiten. `fetch_tawes_data()` merged in der `duration_min==0`-Branch pro Station+Parameter (`RR/FF/FFX/DD/P/RF`) zum **jüngsten Nicht-None-Wert** über beide Slots; `merged['ts']` = jüngster beitragender Slot; 30-Min-Altersgrenze bleibt. Stationen ohne RR/FF/FFX in beiden Slots fallen raus. **NICHT auf `last = p[-1]` zurückändern** – das war die Ursache für „zu wenige Stationen im Windkegel" / „Max. Böen upstream 0.0 km/h" trotz laufender API.
 
 ### TAWES ID-Matching (`_canon_sid`)
 Nutzt **längste** Zifferngruppe (nicht letzte!): `"ST.11035-01"` → `"11035"`.
