@@ -243,7 +243,7 @@ render_header('app_help');
 </ul>
 <table class="sl-mqtt-tbl"><thead><tr><th>Topic</th><th>Bedeutung</th><th>Beispiel</th></tr></thead><tbody>
 <tr><td><code>notification/alle</code></td><td><b>Empfehlung für Loxone Push</b> – vollständige Zusammenfassung</td><td><i>⚡ Gewitter wahrscheinlich (Warnstufe 2/3) | Blitz und Donner erwartet | Amtliche Warnung ORANGE (GeoSphere Austria) | Warnung gültig bis Fr 22:00 | Prognose-Zuverlässigkeit: sehr zuverlässig</i></td></tr>
-<tr><td><code>notification/geosphere</code></td><td>Amtliche ZAMG-Warnungen – <b>immer aktiv</b></td><td><i>⚠️ ORANGE – Gewitter | heute 15:00–21:00</i></td></tr>
+<tr><td><code>notification/geosphere</code></td><td>Amtliche ZAMG-Warnungen</td><td><i>⚠️ ORANGE – Gewitter | heute 15:00–21:00</i></td></tr>
 <tr><td><code>notification/inca</code></td><td>Nowcast: Was kommt in den nächsten 60 Minuten?</td><td><i>🌧️ Regen ist vor Ort: 8.5 mm/h – von Wetterstationen bestätigt | Intensität nimmt zu</i></td></tr>
 <tr><td><code>notification/tawes</code></td><td>Was messen die Wetterstationen in der Umgebung gerade?</td><td><i>🌧️ Regen aus NW nähert sich – 22 mm/h gemessen, Ankunft in ca. 15 Minuten</i></td></tr>
 <tr><td><code>notification/tageswarnung</code></td><td>Warnungen die heute noch kommen – ideal für 07:00 Morgenroutine</td><td><i>📅 heute 16:00: ⚠️ GELB Gewitter</i></td></tr>
@@ -420,6 +420,7 @@ render_header('app_help');
     <li><b>Regen:</b> 10 mm/h-Schritte – 8–14 mm/h erscheinen als „10 mm/h"</li>
     <li><b>ETA:</b> 5-Minuten-Schritte – 47 Minuten erscheint als „45 Minuten"</li>
 </ul>
+<p><b><code>notification/geosphere</code>, <code>notification/tageswarnung</code> – Inhalts-Gate + 30-Minuten-Heartbeat:</b> gesendet nur bei echter Textänderung, beim Daemon-Start oder spätestens alle 30 Minuten – gleiches Muster wie <code>alarm/zusammenfassung</code>.</p>
 <p>Der zu einem Topic gehörende Merker wird nur fortgeschrieben wenn die Veröffentlichung tatsächlich erfolgreich war – geht ein Publish bei kurzem Verbindungsabriss verloren, wird er im nächsten Zyklus wiederholt. Die Alarm-Berechnung selbst bleibt von der Rundung unberührt.</p>
 </div>
 </details>

@@ -5,6 +5,21 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.75] – 2026-09-16
+
+### Behoben – Notification-Flut bei lang aktiver Warnung
+- `notification/geosphere` und `notification/tageswarnung` wurden bisher **bei jedem
+  ZAMG-Zyklus** (Standard alle 5 Minuten) bedingungslos neu publiziert – unabhängig davon,
+  ob sich der Text überhaupt geändert hatte. Bei einer über Stunden aktiven GELB-Warnung
+  führte das zu einer Flut nahezu identischer, retained MQTT-Nachrichten auf diesen beiden
+  Topics.
+- Beide Topics haben jetzt dasselbe Inhalts-Gate + 30-Minuten-Heartbeat wie bereits
+  `alarm/zusammenfassung`: Publish nur bei echter Textänderung, beim Daemon-Start oder
+  spätestens alle 30 Minuten (Selbstheilung gegen verlorene Publishes). Gate-State wird nur
+  bei erfolgreichem `publish()` fortgeschrieben.
+
+---
+
 ## [0.9.74] – 2026-09-09
 
 ### Behoben – INCA-API-Timeouts (Live-Log-Audit)

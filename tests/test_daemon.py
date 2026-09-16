@@ -1131,6 +1131,78 @@ class TestZusammenfassungGate(unittest.TestCase):
 
 
 # ===========================================================================
+# TEST: publish_all – notification/geosphere & notification/tageswarnung Gate (v0.9.75)
+# ===========================================================================
+class TestGeosphereTagesGate(unittest.TestCase):
+    """Beide Topics wurden vorher JEDEN ZAMG-Zyklus bedingungslos publiziert – bei einer
+    dauerhaft aktiven Warnung ohne Textänderung führte das zu einer retained-Message-Flut
+    (und, je nach Loxone-seitigem Trigger, zu wiederholten Push-Notifications). Ab v0.9.75
+    gilt dasselbe Inhalts-Gate + 30-Min-Heartbeat-Muster wie bei alarm/zusammenfassung."""
+
+    def _zamg(self, geo='', tages=''):
+        return {'max_stufe': 0, 'irgendwas_aktiv': 0, 'akutwarnung': 0, 'letzter_abruf': '',
+                'notification_geosphere': geo, 'notification_tageswarnung': tages}
+
+    def setUp(self):
+        D._prev_notif_geosphere    = ''
+        D._prev_notif_geosphere_ts = 0.0
+        D._prev_notif_tages        = ''
+        D._prev_notif_tages_ts     = 0.0
+        self._publish_patch = patch.object(D, 'publish', return_value=True)
+        self.mock_publish = self._publish_patch.start()
+
+    def tearDown(self):
+        self._publish_patch.stop()
+        D._prev_notif_geosphere    = ''
+        D._prev_notif_geosphere_ts = 0.0
+        D._prev_notif_tages        = ''
+        D._prev_notif_tages_ts     = 0.0
+
+    def _calls(self, topic):
+        return [c.args[1] for c in self.mock_publish.call_args_list if c.args[0] == topic]
+
+    def test_erstpublish_beim_start(self):
+        D.publish_all('OK', zamg=self._zamg('GELB – Gewitter', 'heute 18:00 GELB Starkregen'), first=True)
+        self.assertEqual(self._calls('notification/geosphere'), ['GELB – Gewitter'])
+        self.assertEqual(self._calls('notification/tageswarnung'), ['heute 18:00 GELB Starkregen'])
+
+    def test_kein_republish_wenn_unveraendert_und_kein_heartbeat(self):
+        D._prev_notif_geosphere    = 'GELB – Gewitter'
+        D._prev_notif_geosphere_ts = time.time()
+        D._prev_notif_tages        = 'heute 18:00 GELB Starkregen'
+        D._prev_notif_tages_ts     = time.time()
+        D.publish_all('OK', zamg=self._zamg('GELB – Gewitter', 'heute 18:00 GELB Starkregen'), first=False)
+        self.assertEqual(self._calls('notification/geosphere'), [])
+        self.assertEqual(self._calls('notification/tageswarnung'), [])
+
+    def test_aenderung_publiziert_sofort(self):
+        D._prev_notif_geosphere    = 'GELB – Gewitter'
+        D._prev_notif_geosphere_ts = time.time()
+        D._prev_notif_tages        = 'heute 18:00 GELB Starkregen'
+        D._prev_notif_tages_ts     = time.time()
+        D.publish_all('OK', zamg=self._zamg('ORANGE – Gewitter', 'heute 18:00 ORANGE Starkregen'), first=False)
+        self.assertEqual(self._calls('notification/geosphere'), ['ORANGE – Gewitter'])
+        self.assertEqual(self._calls('notification/tageswarnung'), ['heute 18:00 ORANGE Starkregen'])
+
+    def test_heartbeat_republiziert_nach_30min(self):
+        D._prev_notif_geosphere    = 'GELB – Gewitter'
+        D._prev_notif_geosphere_ts = time.time() - 1801
+        D._prev_notif_tages        = 'heute 18:00 GELB Starkregen'
+        D._prev_notif_tages_ts     = time.time() - 1801
+        D.publish_all('OK', zamg=self._zamg('GELB – Gewitter', 'heute 18:00 GELB Starkregen'), first=False)
+        self.assertEqual(self._calls('notification/geosphere'), ['GELB – Gewitter'])
+        self.assertEqual(self._calls('notification/tageswarnung'), ['heute 18:00 GELB Starkregen'])
+
+    def test_gate_state_nicht_fortgeschrieben_bei_fehlgeschlagenem_publish(self):
+        D._prev_notif_geosphere = 'alter Text'
+        D._prev_notif_tages     = 'alter Text'
+        self.mock_publish.return_value = False
+        D.publish_all('OK', zamg=self._zamg('neuer Text', 'neuer Text'), first=False)
+        self.assertEqual(D._prev_notif_geosphere, 'alter Text')
+        self.assertEqual(D._prev_notif_tages, 'alter Text')
+
+
+# ===========================================================================
 # TEST: fetch_inca() Timeout-Resilienz (Issue #3 / v0.9.72, Kombi-Abruf v0.9.74)
 # ===========================================================================
 class TestIncaTimeoutResilienz(unittest.TestCase):

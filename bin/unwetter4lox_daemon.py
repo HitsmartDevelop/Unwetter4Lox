@@ -1,5 +1,5 @@
 """Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
-DAEMON_VERSION = '0.9.74'
+DAEMON_VERSION = '0.9.75'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
 try: import fcntl  # Exklusiv-Lock – nur auf Linux/LoxBerry verfügbar
 except ImportError: fcntl = None
@@ -427,6 +427,10 @@ _prev_notif_tawes         = ''    # Inhalts-Gate: letzter publizierter notificat
 _prev_notif_tawes_ts      = 0.0   # Zeitstempel der letzten notification/tawes-Veröffentlichung
 _prev_notif_inca          = ''    # Inhalts-Gate: letzter publizierter notification/inca Text
 _prev_notif_inca_ts       = 0.0   # Zeitstempel der letzten notification/inca-Veröffentlichung
+_prev_notif_geosphere     = ''    # Inhalts-Gate: letzter publizierter notification/geosphere Text
+_prev_notif_geosphere_ts  = 0.0   # Zeitstempel der letzten notification/geosphere-Veröffentlichung (Heartbeat)
+_prev_notif_tages         = ''    # Inhalts-Gate: letzter publizierter notification/tageswarnung Text
+_prev_notif_tages_ts      = 0.0   # Zeitstempel der letzten notification/tageswarnung-Veröffentlichung (Heartbeat)
 _prev_alarm_gesamt        = -1    # Level-Gate: letztes publiziertes Alarm-Level (−1 = noch nie publiziert)
 _prev_zusammenfassung     = ''    # Inhalts-Gate: letzter publizierter alarm/zusammenfassung Text
 _prev_zusammenfassung_ts  = 0.0   # Zeitstempel der letzten alarm/zusammenfassung-Veröffentlichung (Heartbeat)
@@ -1665,8 +1669,9 @@ def save_state(data):
         log.error(f'save_state: auch nach NaN-Bereinigung fehlgeschlagen: {e}')
 
 def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=None, first=False):
-    global _prev_notif_alle, _prev_notif_alle_ts, _prev_notif_tawes, _prev_notif_tawes_ts, _prev_notif_inca, _prev_notif_inca_ts, _prev_alarm_gesamt, _prev_zusammenfassung, _prev_zusammenfassung_ts, _last_mqtt_error_text
+    global _prev_notif_alle, _prev_notif_alle_ts, _prev_notif_tawes, _prev_notif_tawes_ts, _prev_notif_inca, _prev_notif_inca_ts, _prev_notif_geosphere, _prev_notif_geosphere_ts, _prev_notif_tages, _prev_notif_tages_ts, _prev_alarm_gesamt, _prev_zusammenfassung, _prev_zusammenfassung_ts, _last_mqtt_error_text
     now = datetime.now().astimezone(); ts_iso = now.strftime('%d.%m.%Y %H:%M:%S'); ts_epoch = int(now.timestamp())
+    _now = time.time()
     publish('letzter_abruf_datum',  ts_iso); publish('letzter_abruf_epoch', ts_epoch); publish('status/last_seen', ts_epoch)
     publish('status', L['status_ok'] if status_msg == 'OK' else L['status_err'].format(v=status_msg), retain=True)
     # v0.9.70: ok-Flags aus dem Fehler-Streak-Zähler (nicht aus dem _api_ok-Flag des
@@ -1703,7 +1708,17 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
             publish(f'zamg/{typ}/start_epoch', d.get('start_epoch', 0))
             publish(f'zamg/{typ}/end_epoch',   d.get('end_epoch', 0))
             publish(f'zamg/{typ}/notification',d.get('notification', ''))
-        publish('notification/geosphere', zamg.get('notification_geosphere', L['no_warns']))
+        # notification/geosphere: Inhalts-Gate + 30-Min-Heartbeat (v0.9.75).
+        # Vorher jeden ZAMG-Zyklus (Standard alle 5 Min) bedingungslos publiziert – bei
+        # dauerhaft aktiver Warnung ohne Textänderung sorgte das für eine retained-Message-
+        # Flut auf diesem Topic. State wird nur bei erfolgreichem publish() fortgeschrieben.
+        _geo_txt = zamg.get('notification_geosphere', L['no_warns'])
+        _geo_changed   = (_geo_txt != _prev_notif_geosphere)
+        _geo_heartbeat = (_now - _prev_notif_geosphere_ts) > 1800
+        if first or _geo_changed or _geo_heartbeat:
+            if publish('notification/geosphere', _geo_txt):
+                _prev_notif_geosphere    = _geo_txt
+                _prev_notif_geosphere_ts = _now
 
     # INCA – MQTT-Topics behalten alte Namen (inca/fx, inca/ff, inca/rr, inca/pt)
     # Interne Feldnamen sind jetzt fx_jetzt, ff_jetzt, rr_jetzt, pt_jetzt
@@ -1753,8 +1768,14 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
     nt_tawes = _notification_tawes(tawes, alarm)  if tawes else ''
 
     # Tageswarnung: ZAMG-Warnungen 0-8h in der Zukunft → Frühinfo für Morgenroutine
+    # Inhalts-Gate + 30-Min-Heartbeat (v0.9.75) – gleiches Muster wie notification/geosphere.
     notif_tages = (zamg or {}).get('notification_tageswarnung', '')
-    publish('notification/tageswarnung', notif_tages)
+    _tages_changed   = (notif_tages != _prev_notif_tages)
+    _tages_heartbeat = (_now - _prev_notif_tages_ts) > 1800
+    if first or _tages_changed or _tages_heartbeat:
+        if publish('notification/tageswarnung', notif_tages):
+            _prev_notif_tages    = notif_tages
+            _prev_notif_tages_ts = _now
 
     if a_ges >= 1:
         # notification/alle: zusammenfassung enthält Quelle + Zeit + Messwerte.
@@ -1783,7 +1804,6 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
     # (b) Heartbeat begrenzt die max. Standzeit auf 30 Min, (c) beim Daemon-Start (first)
     # wird einmal bedingungslos publiziert um die Broker-Retained-Message zu resynchronisieren,
     # (d) der Gate-State wird NUR bei erfolgreichem publish() fortgeschrieben.
-    _now = time.time()
     _prev_level      = _prev_alarm_gesamt
     _level_changed   = (a_ges != _prev_alarm_gesamt)
     _zusf_aktuell    = (alarm or {}).get('zusammenfassung', '')

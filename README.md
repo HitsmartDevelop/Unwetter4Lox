@@ -307,7 +307,7 @@ Textmeldungen für Push-Benachrichtigungen – in Alltagssprache, auch ohne Mete
 
 | Topic | Beschreibung | Beispiel |
 |:------|:-------------|:---------|
-| `notification/geosphere` | Amtliche ZAMG-Warnungen. **Immer aktiv.** | `⚠️ ORANGE – Gewitter \| heute 15:00–21:00` |
+| `notification/geosphere` | Amtliche ZAMG-Warnungen. | `⚠️ ORANGE – Gewitter \| heute 15:00–21:00` |
 | `notification/inca` | Nowcast-Vorhersage: Was kommt in den nächsten 60 Minuten? | `🌧️ Regen ist vor Ort: 8.5 mm/h – von Wetterstationen in der Umgebung bestätigt \| Intensität nimmt zu` |
 | `notification/tawes` | Lagebericht der Umgebungsstationen: Was messen sie gerade? | `🌧️ Regen aus NW nähert sich – 22 mm/h in der Umgebung gemessen, Ankunft in ca. 15 Minuten` |
 | `notification/alle` | **Empfehlung für Loxone Push.** Vollständige Zusammenfassung: Was, Woher, Wie lange, Wie sicher. | `⚡ Gewitter wahrscheinlich (Warnstufe 2/3) \| Blitz und Donner erwartet \| Amtliche Warnung ORANGE (GeoSphere Austria) \| Warnung gültig bis Fr 22:00 \| Prognose-Zuverlässigkeit: sehr zuverlässig` |
@@ -324,6 +324,8 @@ Bei `alarm/gesamt = 0` enthält `notification/alle` den Tageswarnung-Text oder i
 - **`notification/alle`:** Level-Gate + 30-Minuten-Heartbeat + Neu-Send beim Daemon-Start. Textänderungen bei gleichem Level (ETA-Drift, Windrichtungswechsel) lösen keinen Publish aus.
 
 - **`notification/tawes`, `notification/inca`:** Inhalts-Gate mit 30-Minuten-Mindestabstand bei gleichem Level. Die Texte runden Messwerte grob (Wind: 10 km/h, Regen: 10 mm/h, ETA: 5 Min.), sodass kleine Messschwankungen die Formulierung nicht ändern.
+
+- **`notification/geosphere`, `notification/tageswarnung`:** Inhalts-Gate + 30-Minuten-Heartbeat + Neu-Send beim Daemon-Start (gleiches Muster wie `alarm/zusammenfassung`). Publiziert wird nur bei tatsächlicher Textänderung, sonst spätestens alle 30 Minuten als Selbstheilung.
 
 - **Grundsatz:** Der zu einem Topic gehörende Merker wird nur fortgeschrieben wenn die Veröffentlichung tatsächlich erfolgreich war – ein bei getrenntem Broker verlorener Publish wird im nächsten Zyklus wiederholt.
 
