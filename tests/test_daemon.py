@@ -1140,6 +1140,87 @@ class TestZusammenfassungGate(unittest.TestCase):
 
 
 # ===========================================================================
+# TEST: publish_all – MIN_STUFE_PUSH Filter für notification/alle (v0.9.77)
+# ===========================================================================
+class TestMinStufePushGate(unittest.TestCase):
+    """[NOTIFICATIONS] MIN_STUFE (Einstellungen-UI: 'Mindest-Alarmstufe für Notification')
+    wurde geladen (MIN_STUFE_PUSH) aber nirgendwo im Code ausgewertet – die UI-Einstellung
+    war komplett wirkungslos. Fix: notification/alle (das 'Push-Empfehlungs'-Topic) zeigt
+    erst ab MIN_STUFE_PUSH Inhalt. alarm/zusammenfassung (Statustext für Loxone-Automatisierungen)
+    bleibt bewusst unverändert – nur notification/alle wird gefiltert."""
+
+    def _alarm(self, gesamt, zusammenfassung, entwarnung=0):
+        return {'gesamt': gesamt, 'wind': 0, 'regen': 0, 'gewitter': 0, 'hagel': 0,
+                'schnee': 0, 'stufe': gesamt, 'wind_quelle': '–', 'regen_quelle': '–',
+                'konfidenz': 0, 'eta_min': -1, 'regen_trend': 'unbekannt',
+                'entwarnung': entwarnung, 'zusammenfassung': zusammenfassung}
+
+    def setUp(self):
+        D.MIN_STUFE_PUSH           = 2
+        D._prev_alarm_gesamt       = -1
+        D._prev_zusammenfassung    = ''
+        D._prev_zusammenfassung_ts = 0.0
+        D._prev_notif_alle         = ''
+        D._prev_notif_alle_ts      = 0.0
+        D._prev_notif_alle_ges     = -1
+        self._publish_patch = patch.object(D, 'publish', return_value=True)
+        self.mock_publish = self._publish_patch.start()
+
+    def tearDown(self):
+        self._publish_patch.stop()
+        D.MIN_STUFE_PUSH           = 1
+        D._prev_alarm_gesamt       = -1
+        D._prev_zusammenfassung    = ''
+        D._prev_zusammenfassung_ts = 0.0
+        D._prev_notif_alle_ges     = -1
+
+    def _calls(self, topic):
+        return [c.args[1] for c in self.mock_publish.call_args_list if c.args[0] == topic]
+
+    def test_stufe_unter_schwelle_bleibt_notification_alle_leer(self):
+        """MIN_STUFE_PUSH=2, Alarm auf Stufe 1 → notification/alle leer, aber
+        alarm/zusammenfassung zeigt trotzdem den echten Text (Loxone-Automatisierung)."""
+        D.publish_all('OK', alarm=self._alarm(1, '💨 Böen erwartet (Warnstufe 1/3)'), first=True)
+        self.assertEqual(self._calls('notification/alle'), [''])
+        self.assertEqual(self._calls('alarm/zusammenfassung'), ['💨 Böen erwartet (Warnstufe 1/3)'])
+
+    def test_stufe_ab_schwelle_zeigt_notification_alle_inhalt(self):
+        D.publish_all('OK', alarm=self._alarm(2, '⚡ Sturm erwartet (Warnstufe 2/3)'), first=True)
+        self.assertEqual(self._calls('notification/alle'), ['⚡ Sturm erwartet (Warnstufe 2/3)'])
+
+    def test_wechsel_von_unter_schwelle_zu_ueber_schwelle_publiziert(self):
+        D._prev_notif_alle_ges = 0   # war zuvor Stufe 1 (gefiltert auf 0)
+        D.publish_all('OK', alarm=self._alarm(2, '⚡ Sturm erwartet (Warnstufe 2/3)'), first=False)
+        self.assertEqual(self._calls('notification/alle'), ['⚡ Sturm erwartet (Warnstufe 2/3)'])
+
+    def test_kein_republish_bei_0_1_flip_unter_schwelle(self):
+        """Stufe pendelt zwischen 0 und 1 (beides < MIN_STUFE_PUSH=2) – für notification/alle
+        ändert sich der gefilterte Level nicht (bleibt 0), also kein erneuter Publish."""
+        D._prev_notif_alle_ges     = 0
+        D._prev_notif_alle_ts      = time.time()
+        D.publish_all('OK', alarm=self._alarm(1, '💨 Böen erwartet (Warnstufe 1/3)'), first=False)
+        self.assertEqual(self._calls('notification/alle'), [])
+
+    def test_keine_entwarnung_wenn_nie_ueber_schwelle_gemeldet(self):
+        """Alarm war nur auf Stufe 1 (nie an den User gemeldet) und fällt auf 0 →
+        keine 'Entwarnung'-Meldung, da nie ein Alarm kommuniziert wurde."""
+        D._prev_notif_alle_ges = 0   # letzter gemeldeter (gefilterter) Level war bereits 0
+        D.publish_all('OK', alarm=self._alarm(0, '', entwarnung=1), first=False)
+        self.assertEqual(self._calls('notification/alle'), [''])
+
+    def test_entwarnung_wenn_vorher_ueber_schwelle_gemeldet(self):
+        D._prev_notif_alle_ges = 2   # Stufe 2 wurde zuvor tatsächlich gemeldet
+        D.publish_all('OK', alarm=self._alarm(0, '', entwarnung=1), first=False)
+        self.assertEqual(self._calls('notification/alle'), [D.L['entwarnung']])
+
+    def test_default_min_stufe_1_aendert_bestehendes_verhalten_nicht(self):
+        """MIN_STUFE_PUSH=1 (Standard) muss exakt wie vor v0.9.77 jede Stufe >=1 durchreichen."""
+        D.MIN_STUFE_PUSH = 1
+        D.publish_all('OK', alarm=self._alarm(1, '💨 Böen erwartet (Warnstufe 1/3)'), first=True)
+        self.assertEqual(self._calls('notification/alle'), ['💨 Böen erwartet (Warnstufe 1/3)'])
+
+
+# ===========================================================================
 # TEST: publish_all – notification/geosphere & notification/tageswarnung Gate (v0.9.75)
 # ===========================================================================
 class TestGeosphereTagesGate(unittest.TestCase):

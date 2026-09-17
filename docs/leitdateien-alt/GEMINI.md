@@ -4,12 +4,15 @@
 
 ---
 
-## Aktueller Stand (2026-09-17, nach Claude-Session)
+## Aktueller Stand (2026-09-17, nach Claude-Session – Vollaudit)
 
-**Version:** v0.9.76
+**Version:** v0.9.77
 **Versionsregel: KEIN 1.0 bis Langzeitstabilität vom User bestätigt ist!**
 
+**Offene Entscheidung für dich (Gemini) oder den User:** Hagel/Schnee-Alarme werden in `build_alarm()` mit `min(2, ...)` auf max. Stufe 2 gedeckelt, Wind/Regen/Gewitter nicht – siehe v0.9.77-Eintrag unten und CLAUDE.md „Alarm-Level Schema". NICHT automatisch geändert, da unklar ob Absicht. Falls der User das anspricht: Cap ist in zwei Zeilen in `build_alarm()` (`a_h = min(2, ...)`, `a_s = min(2, max(...))`), einfach das `min(2, ...)` entfernen würde Wind/Regen/Gewitter-Verhalten angleichen.
+
 Letzte Versionen:
+- **v0.9.77 (2026-09-17, User-Anfrage „gesamten Code auf Logikfehler/nicht gezogene Schwellwerte prüfen"):** Vollaudit gegen alle Config-Keys. `[NOTIFICATIONS] MIN_STUFE` (`MIN_STUFE_PUSH`) war geladen aber nie ausgewertet (nur 1 Treffer bei `grep -c` = eigene Definition) – Einstellungs-UI "Mindest-Alarmstufe für Notification" wirkungslos. Fix: `notification/alle` filtert jetzt danach; eigener gefilterter Level `_notify_ges` + eigenes Level-Gate `_prev_notif_alle_ges` (NICHT den rohen `_level_changed` wiederverwenden – sonst unnötiger Publish bei jedem Flip unterhalb der Schwelle). `alarm/*`, `alarm/zusammenfassung`, Detail-Notifications unverändert. "Entwarnung" nur wenn zuvor tatsächlich ≥ Mindeststufe gemeldet wurde. Zweiter Fund s.o. (Hagel/Schnee-Cap) nicht automatisch gefixt. Tests: `TestMinStufePushGate` (7 neu), 136 Tests grün. `gh` nicht authentifiziert → kein Issue.
 - **v0.9.76 (2026-09-17, User-Meldung „Regen der irgendwann in X Stunden kommt oder schon da ist"):** TAWES-Physik-ETA (`eta_physik_min`, Distanz nächste Upstream-Regenstation ÷ Windgeschwindigkeit) hatte kein Sanity-Limit. Weit entfernte Station (bis 120km) + schwacher Wind (Formel ab 5 km/h) → live 585–675 Minuten, unverändert als "Ankunft in ca. X Minuten" im aktiven `alarm/zusammenfassung` gezeigt. Fix: `TAWES_REGEN_ETA_MAX_MIN` (Config `[TAWES] REGEN_ETA_MAX_MIN`, Default 180 Min) verwirft zu große Werte in `correlate_tawes()` auf `-1` – wirkt automatisch auf `tawes/regen_eta_min` + `eta_best` in `build_alarm()`. Nebenbefund: "0 mm/h bereits vor Ort" bei sehr leichtem Regen (Rundungsartefakt `_nmm()`) behoben – Mengenangabe nur noch bei sichtbarem Rundungswert. Tests: `TestRegenPhysikEtaGate` (2 neu) + 1 in `TestBuildAlarm`, 129 Tests grün.
 - **v0.9.75 (2026-09-16, User-Meldung „extrem viele Meldungen nacheinander"):** `notification/geosphere` + `notification/tageswarnung` publizierten bisher JEDEN ZAMG-Zyklus (5 Min) bedingungslos, auch ohne Textänderung. Bei einer über Stunden aktiven GELB-Warnung führte das zu dutzenden fast identischen retained-MQTT-Nachrichten. Fix: gleiches Inhalts-Gate + 30-Min-Heartbeat wie `alarm/zusammenfassung` (`_prev_notif_geosphere(_ts)`, `_prev_notif_tages(_ts)`). Tests: `TestGeosphereTagesGate` (5 neu), 126 Tests grün. **Offen:** ob die Loxone-seitige Notification-Logik ("UWZ Meldung Tracker", nicht in diesem Repo) selbst ebenfalls einen Timer statt eines echten On-Change-Triggers verwendet, konnte von hier aus nicht geprüft werden – falls die Flut anhält, dort weitersuchen.
 - **v0.9.74 (2026-09-09, Live-Log-Audit LoxBerry 10.0.0.157):** Zwei live bestätigte Bugs.
@@ -81,10 +84,10 @@ fi
 ```
 **Warum:** Web-UI ruft `sudo daemon start` → läuft als root → Python als root → Cron (loxberry) kann nicht SIGKILLen.
 
-### 6. Notification Spam-Schutz (v0.9.56 + v0.9.66 + v0.9.70 + v0.9.75 – KRITISCH!)
+### 6. Notification Spam-Schutz (v0.9.56 + v0.9.66 + v0.9.70 + v0.9.75 + v0.9.77 – KRITISCH!)
 
 **`alarm/zusammenfassung`** – v0.9.70: Level-Gate (primär) + Inhalts-Gate + 30-Min-Heartbeat + `first`-Resync (Daemon-Start publiziert einmal bedingungslos). Bei alarm=0 leerer String (löscht retained), NICHT `'–'`.
-**`notification/alle`** – Level-Gate + 30-Min-Heartbeat + `first`-Resync.
+**`notification/alle`** – Level-Gate + 30-Min-Heartbeat + `first`-Resync. **v0.9.77:** zusätzlich `MIN_STUFE_PUSH`-Filter (`[NOTIFICATIONS] MIN_STUFE`) – Inhalt nur ab konfigurierter Mindeststufe, eigener gefilterter Level `_notify_ges`/`_prev_notif_alle_ges` als Gate-Trigger (nicht den rohen Level wiederverwenden!).
 **`notification/tawes`, `/inca`** – Inhalts-Gate + 30-Min-Mindestabstand.
 **`notification/geosphere`, `/tageswarnung`** (v0.9.75) – Inhalts-Gate + 30-Min-Heartbeat + `first`-Resync, gleiches Muster wie `alarm/zusammenfassung`. Vorher bedingungslos jeden ZAMG-Zyklus publiziert – Hauptursache der vom User gemeldeten Notification-Flut bei lang aktiver Warnung.
 **v0.9.70-Grundregel:** `publish()` gibt bei getrenntem MQTT `False` zurück → `_prev_alarm_gesamt`/`_prev_zusammenfassung`/`_prev_notif_*`(+`_ts`) werden NUR bei `publish()==True` fortgeschrieben. Sonst hängt die retained Message für immer (war der Bug den der User gemeldet hat).

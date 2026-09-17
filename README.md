@@ -321,7 +321,7 @@ Bei `alarm/gesamt = 0` enthält `notification/alle` den Tageswarnung-Text oder i
 
 - **`alarm/zusammenfassung`:** Primär ein **Level-Gate** – neu veröffentlicht wenn sich `alarm/gesamt` ändert (0→1, 1→2, zurück). Der Topic bleibt innerhalb des gleichen Levels stabil – ideal für Loxone-Automatisierungen die auf Zustandswechsel triggern. Zusätzlich als Selbstheilung: ein **Inhalts-Gate** (fängt einen bei kurzem MQTT-Ausfall verpassten Publish im nächsten Zyklus auf) und ein **30-Minuten-Heartbeat** (begrenzt die maximale Standzeit). Beim Daemon-Start wird der Topic einmal neu gesendet, damit die im Broker gespeicherte Meldung immer zum tatsächlichen Alarm passt. Bei `alarm/gesamt = 0` wird eine leere Meldung gesendet (löscht die gespeicherte Meldung).
 
-- **`notification/alle`:** Level-Gate + 30-Minuten-Heartbeat + Neu-Send beim Daemon-Start. Textänderungen bei gleichem Level (ETA-Drift, Windrichtungswechsel) lösen keinen Publish aus.
+- **`notification/alle`:** Level-Gate + 30-Minuten-Heartbeat + Neu-Send beim Daemon-Start. Textänderungen bei gleichem Level (ETA-Drift, Windrichtungswechsel) lösen keinen Publish aus. Zusätzlich per Einstellung **„Mindest-Alarmstufe für Notification"** filterbar (Stufe 1/2/3) – unterhalb der gewählten Stufe bleibt nur dieses eine Topic leer, `alarm/zusammenfassung` und die Detail-Notifications zeigen den Alarm weiterhin unverändert an.
 
 - **`notification/tawes`, `notification/inca`:** Inhalts-Gate mit 30-Minuten-Mindestabstand bei gleichem Level. Die Texte runden Messwerte grob (Wind: 10 km/h, Regen: 10 mm/h, ETA: 5 Min.), sodass kleine Messschwankungen die Formulierung nicht ändern.
 

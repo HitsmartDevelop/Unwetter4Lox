@@ -414,7 +414,7 @@ render_header('app_help');
 <summary>Wie oft werden MQTT-Notifications gesendet?</summary>
 <div class="sl-details-body">
 <p><b><code>alarm/zusammenfassung</code>:</b> Primär ein <b>Level-Gate</b> – gesendet wenn sich das Alarm-Level ändert (0→1 erster Alarm, 1→2 Eskalation, Entwarnung zurück auf 0). Solange das Level gleich bleibt, bleibt der Topic stabil – ideal für Loxone-Automatisierungen die auf Zustandswechsel triggern. Zusätzlich als Selbstheilung: ein Inhalts-Gate (holt einen bei kurzem MQTT-Ausfall verpassten Publish nach) und ein 30-Minuten-Heartbeat. Beim Daemon-Start wird der Topic einmal neu gesendet, damit die gespeicherte Meldung im Broker immer zum tatsächlichen Alarm passt.</p>
-<p><b><code>notification/alle</code> – Level-Gate + 30-Minuten-Heartbeat:</b> Textänderungen bei gleichem Level (ETA-Drift, Windrichtungswechsel) lösen keine Meldung aus.</p>
+<p><b><code>notification/alle</code> – Level-Gate + 30-Minuten-Heartbeat:</b> Textänderungen bei gleichem Level (ETA-Drift, Windrichtungswechsel) lösen keine Meldung aus. Über die Einstellung „Mindest-Alarmstufe für Notification" lässt sich zusätzlich festlegen, ab welcher Stufe dieses Topic überhaupt Inhalt bekommt (z.B. nur ab Stufe 2, um bei bloßer „Vorsicht" keine Push-Meldung zu erhalten) – <code>alarm/zusammenfassung</code> und die Detail-Notifications sind davon nicht betroffen.</p>
 <p><b><code>notification/tawes</code>, <code>notification/inca</code> – Inhalts-Gate</b> mit 30-Minuten-Mindestabstand bei gleichem Level. Zahlenwerte werden gerundet, damit kleine Messschwankungen keine Meldung auslösen:</p>
 <ul>
     <li><b>Wind:</b> 10 km/h-Schritte – 41–49 km/h erscheinen als „40 km/h" oder „50 km/h"</li>

@@ -1,5 +1,5 @@
 """Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
-DAEMON_VERSION = '0.9.76'
+DAEMON_VERSION = '0.9.77'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
 try: import fcntl  # Exklusiv-Lock – nur auf Linux/LoxBerry verfügbar
 except ImportError: fcntl = None
@@ -429,6 +429,7 @@ _last_hard_reset          = 0.0   # Cooldown-Schutz: verhindert mqtt_connect()-D
 _last_connect_retry       = 0.0   # Cooldown für aktiven Erst-Connect-Retry (Broker beim Boot noch nicht erreichbar)
 _prev_notif_alle          = ''    # Inhalts-Gate: letzter publizierter notification/alle Text
 _prev_notif_alle_ts       = 0.0   # Zeitstempel der letzten notification/alle Veröffentlichung (Heartbeat)
+_prev_notif_alle_ges      = -1    # Level-Gate NACH MIN_STUFE_PUSH-Filter (separat von _prev_alarm_gesamt!)
 _prev_notif_tawes         = ''    # Inhalts-Gate: letzter publizierter notification/tawes Text
 _prev_notif_tawes_ts      = 0.0   # Zeitstempel der letzten notification/tawes-Veröffentlichung
 _prev_notif_inca          = ''    # Inhalts-Gate: letzter publizierter notification/inca Text
@@ -1686,7 +1687,7 @@ def save_state(data):
         log.error(f'save_state: auch nach NaN-Bereinigung fehlgeschlagen: {e}')
 
 def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=None, first=False):
-    global _prev_notif_alle, _prev_notif_alle_ts, _prev_notif_tawes, _prev_notif_tawes_ts, _prev_notif_inca, _prev_notif_inca_ts, _prev_notif_geosphere, _prev_notif_geosphere_ts, _prev_notif_tages, _prev_notif_tages_ts, _prev_alarm_gesamt, _prev_zusammenfassung, _prev_zusammenfassung_ts, _last_mqtt_error_text
+    global _prev_notif_alle, _prev_notif_alle_ts, _prev_notif_alle_ges, _prev_notif_tawes, _prev_notif_tawes_ts, _prev_notif_inca, _prev_notif_inca_ts, _prev_notif_geosphere, _prev_notif_geosphere_ts, _prev_notif_tages, _prev_notif_tages_ts, _prev_alarm_gesamt, _prev_zusammenfassung, _prev_zusammenfassung_ts, _last_mqtt_error_text
     now = datetime.now().astimezone(); ts_iso = now.strftime('%d.%m.%Y %H:%M:%S'); ts_epoch = int(now.timestamp())
     _now = time.time()
     publish('letzter_abruf_datum',  ts_iso); publish('letzter_abruf_epoch', ts_epoch); publish('status/last_seen', ts_epoch)
@@ -1765,9 +1766,9 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
         publish('tawes/api_ok', tawes_ok)
 
     # Alarm
-    a_ges = 0; entw = 0
+    a_ges = 0
     if alarm:
-        a_ges = alarm.get('gesamt', 0); entw = alarm.get('entwarnung', 0)
+        a_ges = alarm.get('gesamt', 0)
         for k in ('gesamt','wind','regen','gewitter','hagel','schnee','stufe','entwarnung'):
             publish(f'alarm/{k}', alarm.get(k, 0))
         # konfidenz: 0-100 Score aus Multi-Source-Fusion (ersetzt binäres regen_konfidenz)
@@ -1794,7 +1795,14 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
             _prev_notif_tages    = notif_tages
             _prev_notif_tages_ts = _now
 
-    if a_ges >= 1:
+    # MIN_STUFE_PUSH ([NOTIFICATIONS] MIN_STUFE, Einstellungen → Notifications): Mindest-
+    # Alarmstufe, ab der notification/alle (das "Push-Empfehlungs"-Topic) überhaupt Inhalt
+    # bekommt. Gilt NUR für dieses eine Topic – alarm/*, alarm/zusammenfassung und die
+    # Detail-Notifications (tawes/inca) sind Statustexte für Loxone-Automatisierungen und
+    # bleiben von der Notification-Präferenz des Users unberührt.
+    _notify_ges  = a_ges if a_ges >= MIN_STUFE_PUSH else 0
+    _notify_entw = int(_prev_notif_alle_ges >= 1 and _notify_ges == 0)
+    if _notify_ges >= 1:
         # notification/alle: zusammenfassung enthält Quelle + Zeit + Messwerte.
         # ZAMG-Offizialtext anhängen wenn nicht bereits enthalten.
         notif_alle = (alarm or {}).get('zusammenfassung', '')
@@ -1803,15 +1811,15 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
             if zamg_txt and zamg_txt not in notif_alle:
                 notif_alle = (notif_alle + ' | ' + zamg_txt) if notif_alle else zamg_txt
     # Fallback: Alarm vorhanden aber zusammenfassung leer (sollte nicht passieren, aber sicher ist sicher)
-    if a_ges >= 1:
+    if _notify_ges >= 1:
         # Fallback wenn zusammenfassung leer (sollte nicht passieren)
         if not notif_alle:
             notif_alle = f'⚠️ Unwetter-Alarm (Stufe {a_ges}/3) – Details in alarm/zusammenfassung'
             log.warning(f'notification/alle: Fallback-Text (zusammenfassung war leer bei alarm={a_ges})')
-    elif entw:
+    elif _notify_entw:
         notif_alle = L['entwarnung']
     else:
-        # Kein Alarm: Tageswarnung weiterleiten wenn vorhanden, sonst leer
+        # Kein Alarm (oder unter MIN_STUFE_PUSH): Tageswarnung weiterleiten wenn vorhanden, sonst leer
         notif_alle = notif_tages if notif_tages else ''
 
     # alarm/zusammenfassung: Level-Gate (primär) + Inhalts-Gate + 30-Min-Heartbeat (Selbstheilung).
@@ -1845,12 +1853,17 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
     # Textänderungen bei GLEICHEM Level (ETA-Drift, Richtungswechsel W→WNW) feuern NICHT –
     # das verhindert Spam bei instabilen Kaskaden-ETAs oder Stationswechsel-Artefakten.
     # v0.9.70: _prev_* wird nur bei erfolgreichem publish() gesetzt (sonst Heartbeat-Uhr-Reset trotz verlorenem Publish).
+    # v0.9.77: Trigger ist der MIN_STUFE_PUSH-gefilterte Level (_notify_ges), NICHT der rohe
+    # a_ges – sonst würde z.B. bei MIN_STUFE_PUSH=2 jeder 0↔1-Flip (der inhaltlich für dieses
+    # Topic IMMER leer bleibt) trotzdem einen Publish auslösen (unnötiger MQTT-Traffic).
+    _notify_level_changed = (_notify_ges != _prev_notif_alle_ges)
     _heartbeat = (_now - _prev_notif_alle_ts) > 1800
-    if first or _level_changed or _heartbeat:
+    if first or _notify_level_changed or _heartbeat:
         if publish('notification/alle', notif_alle):
-            _prev_notif_alle    = notif_alle
-            _prev_notif_alle_ts = _now
-            if _level_changed:
+            _prev_notif_alle     = notif_alle
+            _prev_notif_alle_ts  = _now
+            _prev_notif_alle_ges = _notify_ges
+            if _notify_level_changed:
                 log.info(f'[Notification] Level-Wechsel | {notif_alle}')
             else:
                 log.debug(f'[Notification] Heartbeat | {notif_alle}')

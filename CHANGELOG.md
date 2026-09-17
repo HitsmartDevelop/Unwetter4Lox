@@ -5,6 +5,32 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.77] – 2026-09-17
+
+### Behoben – Einstellung "Mindest-Alarmstufe für Notification" war wirkungslos
+- Auf Wunsch des Users wurde der gesamte Daemon-Code auf Logikfehler und nicht
+  ausgewertete Schwellwerte durchsucht. Dabei aufgefallen: `[NOTIFICATIONS] MIN_STUFE`
+  (Einstellungen-UI: "Mindest-Alarmstufe für Notification", Auswahl Stufe 1/2/3) wurde
+  beim Start geladen, aber im gesamten Code nie ausgewertet. Egal welche Stufe der User
+  wählte – `notification/alle` bekam schon ab Stufe 1 ("Vorsicht") vollen Inhalt.
+- **Jetzt:** `notification/alle` (das "Push-Empfehlungs"-Topic) zeigt erst ab der
+  eingestellten Mindeststufe Inhalt; darunter bleibt es leer. `alarm/*`,
+  `alarm/zusammenfassung` und die Detail-Notifications (`notification/tawes`,
+  `notification/inca`) sind davon bewusst **nicht** betroffen – das sind Statustexte für
+  Loxone-Automatisierungen, keine Push-Präferenz des Users. Eine "Entwarnung"-Meldung
+  erscheint nur, wenn zuvor tatsächlich eine Stufe ≥ der Mindeststufe gemeldet wurde.
+- 7 neue Tests (`TestMinStufePushGate`), 136 Tests grün insgesamt.
+
+### Geprüft, kein akuter Fix
+- Hagel- und Schnee/Glatteis-Alarme werden aus einer offiziellen ZAMG-Warnung aktuell auf
+  maximal Stufe 2 begrenzt (`min(2, ...)` in `build_alarm()`), während Wind/Regen/Gewitter
+  bei Rot/Lila-Warnungen Stufe 3 erreichen können. Das steht im Widerspruch zum
+  dokumentierten Alarm-Schema ("ZAMG: Gelb→1, Orange→2, Rot/Lila→3") und existiert
+  unverändert seit den frühesten Versionen. Nicht automatisch geändert, da unklar ist ob
+  das eine bewusste Entscheidung war – Rückmeldung des Users ausständig.
+
+---
+
 ## [0.9.76] – 2026-09-17
 
 ### Behoben – unrealistische Regen-Ankunftszeit ("Ankunft in ca. 675 Minuten")
