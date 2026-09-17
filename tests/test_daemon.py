@@ -565,6 +565,26 @@ class TestBuildAlarm(unittest.TestCase):
         self.assertEqual(r['gewitter'], 1)
         self.assertGreaterEqual(r['gesamt'], 1)
 
+    def test_zamg_hagel_stufe_3_direkt(self):
+        """v0.9.78: min(2,...)-Deckel entfernt – Rot/Lila-Hagelwarnung erreicht jetzt Stufe 3
+        wie Wind/Regen/Gewitter (vorher hart auf 2 gedeckelt)."""
+        r = D.build_alarm(self._zamg(hagel_stufe=3, hagel_aktiv=1),
+                          self._inca(), self._tawes(), {})
+        self.assertEqual(r['hagel'], 3)
+        self.assertGreaterEqual(r['gesamt'], 3)
+
+    def test_zamg_schnee_stufe_3_direkt(self):
+        """v0.9.78: min(2,...)-Deckel entfernt – Rot/Lila-Schneewarnung erreicht jetzt Stufe 3."""
+        r = D.build_alarm(self._zamg(schnee_stufe=3, schnee_aktiv=1),
+                          self._inca(), self._tawes(), {})
+        self.assertEqual(r['schnee'], 3)
+        self.assertGreaterEqual(r['gesamt'], 3)
+
+    def test_zamg_glatteis_stufe_3_direkt(self):
+        r = D.build_alarm(self._zamg(glatteis_stufe=3, glatteis_aktiv=1),
+                          self._inca(), self._tawes(), {})
+        self.assertEqual(r['schnee'], 3, "Glatteis fließt in den gemeinsamen 'schnee'-Alarmkanal ein")
+
     def test_inca_allein_max_stufe_1(self):
         """INCA allein: egal wie hoch rr/fx → nie über Stufe 1."""
         r = D.build_alarm(self._zamg(),

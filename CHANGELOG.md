@@ -5,6 +5,22 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.78] – 2026-09-17
+
+### Geändert – Hagel- und Schnee-Alarme erreichen jetzt Stufe 3
+- Auf Bestätigung des Users: der in v0.9.77 gefundene `min(2, ...)`-Deckel in
+  `build_alarm()` wurde entfernt. Eine offizielle ZAMG Rot/Lila-Warnung für Hagel oder
+  Schnee/Glatteis löst jetzt wie Wind, Regen und Gewitter auch Alarm-Stufe 3 ("Extrem")
+  aus, statt hart auf Stufe 2 ("Warnung") gedeckelt zu bleiben.
+- `alarm/hagel` und `alarm/schnee` haben dadurch jetzt den Wertebereich `0`–`3` (vorher
+  `0`–`2`) – Doku (README, app_help.php, help.php) entsprechend angepasst. Falls eigene
+  Loxone-Automatisierungen bisher auf `alarm/hagel >= 2` oder `alarm/schnee >= 2` als
+  "höchste Stufe" geprüft haben, sollte das ggf. auf `>= 3` erweitert werden, um die neue
+  Extremstufe mitzunehmen.
+- 3 neue Tests (Hagel/Schnee/Glatteis direkt auf Stufe 3), 139 Tests grün.
+
+---
+
 ## [0.9.77] – 2026-09-17
 
 ### Behoben – Einstellung "Mindest-Alarmstufe für Notification" war wirkungslos

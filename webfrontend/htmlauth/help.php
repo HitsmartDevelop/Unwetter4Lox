@@ -187,8 +187,8 @@ code { background:#f0f0f0; padding:1px 4px; border-radius:3px; font-size:10px; f
 <tr><td><code>alarm/wind_quelle</code></td><td>Text</td><td>Welche Quelle hat <code>alarm/wind</code> ausgelöst: <code>ZAMG</code>, <code>INCA (52km/h)</code>, <code>INCA+TAWES (48→85km/h)</code>, <code>TAWES_STURM</code>, <code>TAWES_KASKADE</code>, <code>–</code></td></tr>
 <tr><td><code>alarm/regen</code></td><td>0–3</td><td><b>1</b>=erwartet, <b>2</b>=Starkregen, <b>3</b>=Extrem. Nieselregen und bald_regen lösen <b>keinen</b> Alarm aus.</td></tr>
 <tr><td><code>alarm/regen_quelle</code></td><td>Text</td><td>Welche Quelle hat <code>alarm/regen</code> ausgelöst: <code>ZAMG</code>, <code>INCA (3.5mm/h)</code>, <code>INCA+TAWES (0.5→12mm/h)</code>, <code>TAWES_UP</code>, <code>TAWES_LOK</code>, <code>–</code></td></tr>
-<tr><td><code>alarm/hagel</code></td><td>0–2</td><td><b>1</b>=möglich (ZAMG Gelb od. INCA bald_hagel/graupel), <b>2</b>=Warnung (ZAMG Orange+)</td></tr>
-<tr><td><code>alarm/schnee</code></td><td>0–2</td><td><b>1</b>=möglich (ZAMG Gelb od. INCA PT=Schnee/Schneeregen), <b>2</b>=Warnung (ZAMG Orange+). Inkl. Glatteis.</td></tr>
+<tr><td><code>alarm/hagel</code></td><td>0–3</td><td><b>1</b>=möglich (ZAMG Gelb od. INCA bald_hagel/graupel), <b>2</b>=Warnung (ZAMG Orange), <b>3</b>=Extrem (ZAMG Rot/Lila)</td></tr>
+<tr><td><code>alarm/schnee</code></td><td>0–3</td><td><b>1</b>=möglich (ZAMG Gelb od. INCA PT=Schnee/Schneeregen), <b>2</b>=Warnung (ZAMG Orange), <b>3</b>=Extrem (ZAMG Rot/Lila). Inkl. Glatteis.</td></tr>
 <tr><td><code>alarm/stufe</code></td><td>0–4</td><td>Höchste <b>offizielle ZAMG</b>-Warnstufe (nur ZAMG, kein INCA/TAWES)</td></tr>
 <tr><td><code>alarm/konfidenz</code></td><td>0–100</td><td>Sicherheits-Score. 0–39=schwach (eine Quelle), 40–69=bestätigt, 70+=hoch (alle Quellen + Trend)</td></tr>
 <tr><td><code>alarm/eta_min</code></td><td>Minuten / -1</td><td>Beste verfügbare ETA-Schätzung (Physik, Trend oder INCA-Modell). -1 = kein ETA bekannt.</td></tr>
@@ -252,10 +252,10 @@ code { background:#f0f0f0; padding:1px 4px; border-radius:3px; font-size:10px; f
 
 <p style="margin-top:8px"><b>alarm/hagel &amp; alarm/schnee</b></p>
 <table class="mqtt-table">
-<thead><tr><th>Kategorie</th><th>Level 1 (Vorsicht)</th><th>Level 2 (Warnung)</th></tr></thead>
+<thead><tr><th>Kategorie</th><th>Level 1 (Vorsicht)</th><th>Level 2 (Warnung)</th><th>Level 3 (Extrem)</th></tr></thead>
 <tbody>
-<tr><td><code>alarm/hagel</code></td><td>ZAMG Gelb od. INCA bald_hagel/graupel</td><td>ZAMG Orange+</td></tr>
-<tr><td><code>alarm/schnee</code></td><td>ZAMG Gelb od. INCA PT=Schnee/Schneeregen</td><td>ZAMG Orange+</td></tr>
+<tr><td><code>alarm/hagel</code></td><td>ZAMG Gelb od. INCA bald_hagel/graupel</td><td>ZAMG Orange</td><td>ZAMG Rot/Lila</td></tr>
+<tr><td><code>alarm/schnee</code></td><td>ZAMG Gelb od. INCA PT=Schnee/Schneeregen</td><td>ZAMG Orange</td><td>ZAMG Rot/Lila</td></tr>
 </tbody>
 </table>
 </div>

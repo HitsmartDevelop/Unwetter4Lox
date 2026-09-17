@@ -1,5 +1,5 @@
 """Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
-DAEMON_VERSION = '0.9.77'
+DAEMON_VERSION = '0.9.78'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
 try: import fcntl  # Exklusiv-Lock – nur auf Linux/LoxBerry verfügbar
 except ImportError: fcntl = None
@@ -1400,15 +1400,17 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None, tawes_fresh=True, taw
     if gs >= 2: a_g = max(a_g, 2)
     if z.get('akutwarnung', 0): a_g = max(a_g, 2)
 
+    # v0.9.78: min(2,...)-Deckel entfernt – eine offizielle ZAMG Rot/Lila-Warnung erreicht
+    # jetzt wie bei Wind/Regen/Gewitter auch für Hagel und Schnee/Glatteis Alarm-Stufe 3.
     _zh_d = z.get('hagel', {})
-    a_h = min(2, _stufe_al(_zh_d.get('stufe', 0)) if (_zh_d.get('aktiv') or _zh_d.get('bald')) else 0)
+    a_h = _stufe_al(_zh_d.get('stufe', 0)) if (_zh_d.get('aktiv') or _zh_d.get('bald')) else 0
     if i.get('bald_hagel',0) or i.get('bald_graupel',0): a_h = max(a_h, 1)
 
     _zs_d = z.get('schnee', {}); _ze_d = z.get('glatteis', {})
-    a_s = min(2, max(
+    a_s = max(
         _stufe_al(_zs_d.get('stufe', 0)) if (_zs_d.get('aktiv') or _zs_d.get('bald')) else 0,
         _stufe_al(_ze_d.get('stufe', 0)) if (_ze_d.get('aktiv') or _ze_d.get('bald')) else 0
-    ))
+    )
     if i.get('pt_jetzt',255) in (2,3): a_s = max(a_s, 1)
 
     a_ges = max(a_w, a_r, a_g, a_h, a_s)

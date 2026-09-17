@@ -155,8 +155,8 @@ render_header('app_help');
 <tr><td><code>alarm/wind_quelle</code></td><td>Text</td><td>ZAMG / INCA (52km/h) / TAWES_STURM / TAWES_KASKADE / –</td></tr>
 <tr><td><code>alarm/regen</code></td><td>0–3</td><td>Aggregierter Regenalarm</td></tr>
 <tr><td><code>alarm/regen_quelle</code></td><td>Text</td><td>ZAMG / INCA (3.5mm/h) / TAWES_UP / TAWES_LOK / –</td></tr>
-<tr><td><code>alarm/hagel</code></td><td>0–2</td><td>Hagelwarnung</td></tr>
-<tr><td><code>alarm/schnee</code></td><td>0–2</td><td>Schnee- / Eiswarnung</td></tr>
+<tr><td><code>alarm/hagel</code></td><td>0–3</td><td>Hagelwarnung</td></tr>
+<tr><td><code>alarm/schnee</code></td><td>0–3</td><td>Schnee- / Eiswarnung</td></tr>
 <tr><td><code>alarm/stufe</code></td><td>0–4</td><td>Höchste ZAMG-Stufe (nur ZAMG)</td></tr>
 <tr><td><code>alarm/konfidenz</code></td><td>0–100</td><td>Sicherheits-Score</td></tr>
 <tr><td><code>alarm/eta_min</code></td><td>Min / -1</td><td>Beste ETA-Schätzung (-1 = unbekannt)</td></tr>

@@ -219,8 +219,8 @@ Standard-Präfix: `unwetter/` (in den Einstellungen änderbar). Alle Topics werd
 | `alarm/gewitter` | Gewittergefahr | `0`–`3` |
 | `alarm/wind` | Windgefahr | `0`–`3` |
 | `alarm/regen` | Regenrisiko | `0`–`3` |
-| `alarm/hagel` | Hagelgefahr | `0`–`2` |
-| `alarm/schnee` | Schnee/Glatteis | `0`–`2` |
+| `alarm/hagel` | Hagelgefahr | `0`–`3` |
+| `alarm/schnee` | Schnee/Glatteis | `0`–`3` |
 | `alarm/stufe` | Höchste offizielle ZAMG-Warnstufe (nur ZAMG) | `0`–`4` |
 | `alarm/konfidenz` | Sicherheits-Score der Vorhersage | `0`–`100` |
 | `alarm/eta_min` | Minuten bis Regenfront ankommt (bester verfügbarer ETA) | min / `-1` |
