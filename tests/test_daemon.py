@@ -594,6 +594,15 @@ class TestBuildAlarm(unittest.TestCase):
                           self._tawes(regen_up=1, rr_up=50.0), {})
         self.assertLessEqual(r['regen'], 1)
 
+    def test_leichter_regen_zeigt_nicht_0mmh_bereits_vor_ort(self):
+        """v0.9.76: rr knapp über der 0.1mm-Erkennungsschwelle (z.B. 0.3 mm/h) rundet über
+        _nmm() auf 0 – der Text darf dann nicht '0 mm/h bereits vor Ort' behaupten
+        (live beobachtet: widersprüchliche Meldung 'Regen möglich – 0 mm/h bereits vor Ort')."""
+        r = D.build_alarm(self._zamg(), self._inca(rr=0.3, eta=45), self._tawes(), {})
+        self.assertGreaterEqual(r['regen'], 1, "Testaufbau muss einen Regen-Alarm auslösen")
+        self.assertNotIn('0 mm/h bereits vor Ort', r['zusammenfassung'])
+        self.assertNotIn('mm/h bereits vor Ort', r['zusammenfassung'])
+
     def test_entwarnung_flag_bei_rueckgang(self):
         """Alarm fällt von ≥1 auf 0 → entwarnung=1."""
         prev = {'gesamt': 2}
@@ -1347,6 +1356,56 @@ class TestTawesMehrslotMerge(unittest.TestCase):
         with patch.object(D, 'fetch_json', return_value=self._resp([self._iso(90), self._iso(70)])):
             out = D.fetch_tawes_data(['11254', '11010', '11355'])
         self.assertEqual(out, {}, "Datenpunkte älter als 30 Min müssen verworfen werden")
+
+
+# ===========================================================================
+# TEST: correlate_tawes() Regen-Physik-ETA Sanity-Gate (v0.9.76)
+# ===========================================================================
+class TestRegenPhysikEtaGate(unittest.TestCase):
+    """Physik-ETA = Distanz Upstream-Station / Windgeschwindigkeit. Bei einer weit
+    entfernten Station (bis MAX_DISTANCE_KM=120km) und schwachem Wind (Gate ab 5 km/h)
+    lieferte die lineare Extrapolation absurde Werte (mehrere hundert Minuten) – live
+    beobachtet als 'Ankunft in ca. 675 Minuten' in einer aktiven Warnung. Werte über
+    REGEN_ETA_MAX_MIN (Default 180) müssen verworfen werden (-1) statt durchgereicht
+    zu werden."""
+
+    def _station(self, sid, dist_deg_lat, ff_ms, rr_mm10min, name='Teststation'):
+        return {'id': sid, 'name': name, 'lat': round(D.LAT + dist_deg_lat, 4), 'lon': D.LON, 'alt': 0.0}
+
+    def _raw(self, sid, ff_ms, rr_mm10min, ffx_ms=None):
+        return {sid: {'RR': rr_mm10min, 'FF': ff_ms, 'FFX': ffx_ms if ffx_ms is not None else ff_ms,
+                       'DD': 0, 'P': 960, 'RF': 80, 'ts': int(time.time())}}
+
+    def setUp(self):
+        D.TAWES_BUFFER = {}
+        D.BOEN_ALARM = 60.0
+        D.REGEN_ALARM = 10.0
+
+    def tearDown(self):
+        D.TAWES_BUFFER = {}
+
+    def test_weit_entfernt_und_schwacher_wind_wird_verworfen(self):
+        # ~100km nördlich (bearing 0°), Wind aus Norden (DD=0) mit nur 5.4 km/h (1.5 m/s)
+        # → naive Formel: 100km / (5.4km/h) = ~1111 Minuten. Muss auf -1 gekappt werden.
+        station = self._station('99001', 0.9, ff_ms=1.5, rr_mm10min=0.5, name='Fernstation')
+        with patch.object(D, 'load_tawes_stations', return_value=[station]), \
+             patch.object(D, 'fetch_tawes_data', return_value=self._raw('99001', ff_ms=1.5, rr_mm10min=0.5)):
+            r = D.correlate_tawes()
+        self.assertTrue(r.get('regen_upstream'), "Testaufbau muss regen_upstream=1 auslösen")
+        self.assertEqual(r['eta_physik_min'], -1,
+                          f"Unrealistische Physik-ETA ({r['eta_physik_min']} Min) wurde nicht verworfen")
+        self.assertEqual(r['eta_physik_station'], '')
+        self.assertEqual(r['regen_eta_min'], -1, "tawes/regen_eta_min-Alias muss denselben Gate-Wert zeigen")
+
+    def test_nah_und_schneller_wind_bleibt_erhalten(self):
+        # ~20km nördlich, Wind 21.6 km/h (6 m/s) → 20km / (21.6km/h) = ~56 Minuten. Plausibel, bleibt erhalten.
+        station = self._station('99002', 0.18, ff_ms=6.0, rr_mm10min=0.5, name='Nahstation')
+        with patch.object(D, 'load_tawes_stations', return_value=[station]), \
+             patch.object(D, 'fetch_tawes_data', return_value=self._raw('99002', ff_ms=6.0, rr_mm10min=0.5)):
+            r = D.correlate_tawes()
+        self.assertGreater(r['eta_physik_min'], 0)
+        self.assertLessEqual(r['eta_physik_min'], D.TAWES_REGEN_ETA_MAX_MIN)
+        self.assertNotEqual(r['eta_physik_station'], '')
 
 
 # ===========================================================================

@@ -5,6 +5,25 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.76] – 2026-09-17
+
+### Behoben – unrealistische Regen-Ankunftszeit ("Ankunft in ca. 675 Minuten")
+- Die TAWES-Physik-ETA (Entfernung der nächsten Upstream-Regenstation ÷ Windgeschwindigkeit)
+  hatte kein Sanity-Limit. Bei einer weit entfernten Station (Upstream-Radius bis 120 km) und
+  schwachem Wind (Formel greift schon ab 5 km/h) lieferte die lineare Extrapolation live
+  beobachtete 585–675 Minuten (rund 10 Stunden) – unverändert als "Ankunft in ca. X Minuten"
+  in der aktiven Alarm-Zusammenfassung angezeigt, obwohl eine Nowcast-Vorhersage über einen
+  so langen Zeitraum keine sinnvolle Aussage ist.
+- **Jetzt:** neues Limit `[TAWES] REGEN_ETA_MAX_MIN` (Standard 180 Minuten). Werte darüber
+  gelten als unzuverlässig und werden verworfen – die Anzeige fällt dann auf die INCA-eigene
+  (kurzfristigere) Schätzung zurück oder zeigt gar keine Ankunftszeit.
+- Zusätzlich behoben: Bei sehr leichtem Regen erschien der widersprüchliche Text "0 mm/h
+  bereits vor Ort" (Rundung auf 10-mm/h-Schritte ließ eine kleine, aber echte Regenmenge als
+  "0" erscheinen). Die Mengenangabe wird jetzt nur noch gezeigt, wenn nach der Rundung ein
+  sichtbarer Wert übrig bleibt.
+
+---
+
 ## [0.9.75] – 2026-09-16
 
 ### Behoben – Notification-Flut bei lang aktiver Warnung

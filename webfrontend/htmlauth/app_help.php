@@ -115,6 +115,7 @@ render_header('app_help');
     <li><b>Physik-ETA</b> – Entfernung der nächsten upstream Regenstation ÷ Windgeschwindigkeit</li>
 </ol>
 <p>Wenn INCA-ETA und Physik-ETA innerhalb 10 Minuten übereinstimmen → Konfidenz +15, früherer ETA wird angezeigt.</p>
+<p>Bei großer Distanz und schwachem Wind würde die Physik-ETA unrealistisch hohe Werte liefern (mehrere Stunden). Werte über dem konfigurierbaren Limit (Standard 180 Min., <code>[TAWES] REGEN_ETA_MAX_MIN</code>) gelten als unzuverlässig und werden verworfen.</p>
 </div>
 </details>
 
@@ -216,7 +217,7 @@ render_header('app_help');
 <tr><td><code>tawes/wind_kaskade_speed_kmh</code></td><td>km/h</td><td>Stärkste Böe in der Kaskade</td></tr>
 <tr><td><code>tawes/regen_upstream</code></td><td>0 / 1</td><td>Regen upstream (letzte 30 Min)</td></tr>
 <tr><td><code>tawes/regen_upstream_mm</code></td><td>mm/h</td><td>Max. Regenintensität upstream</td></tr>
-<tr><td><code>tawes/regen_eta_min</code></td><td>Min / -1</td><td>Geschätzte Ankunftszeit Regenfront (Physik-ETA)</td></tr>
+<tr><td><code>tawes/regen_eta_min</code></td><td>Min / -1</td><td>Geschätzte Ankunftszeit Regenfront (Physik-ETA); -1 auch wenn Wert unrealistisch hoch</td></tr>
 <tr><td><code>tawes/regen_konfidenz</code></td><td>0–100</td><td>Konfidenz der Regen-ETA-Schätzung</td></tr>
 <tr><td><code>tawes/front_speed_kmh</code></td><td>km/h</td><td>Geschwindigkeit der Regenfront (Distanz ÷ ETA)</td></tr>
 <tr><td><code>tawes/regen_lokal</code></td><td>0 / 1</td><td>Regen im Lokal-Umkreis</td></tr>

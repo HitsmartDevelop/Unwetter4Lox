@@ -1,5 +1,5 @@
 """Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
-DAEMON_VERSION = '0.9.75'
+DAEMON_VERSION = '0.9.76'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
 try: import fcntl  # Exklusiv-Lock – nur auf Linux/LoxBerry verfügbar
 except ImportError: fcntl = None
@@ -193,6 +193,12 @@ TAWES_UPSTREAM_WINKEL    = max(20, min(90, int(get_cfg('TAWES', 'UPSTREAM_WINKEL
 TAWES_KASKADE_PCT        = max(30, min(100, int(get_cfg('TAWES', 'WIND_KASKADE_SCHWELLE_PCT', '70'))))
 # ETA-Gate: Kaskade-Alarm nur wenn Sturmfront ≤ X Minuten entfernt (Default 90 Min)
 KASKADE_ALARM_MAX_ETA    = max(30, min(240, int(get_cfg('TAWES', 'WIND_KASKADE_MAX_ETA_MIN', '90'))))
+# ETA-Gate für die Regen-Physik-ETA (Distanz/Windgeschwindigkeit): bei sehr entfernten
+# Upstream-Stationen (bis MAX_DISTANCE_KM=120km) und schwachem Wind (ab 5 km/h zulässig)
+# ergibt die Formel sonst absurde Werte (z.B. 600+ Minuten) – als "Ankunft in X Minuten"
+# in einer aktiven Warnung völlig irreführend. Jenseits dieser Grenze gilt der Wert als
+# unzuverlässig und wird verworfen (v0.9.76).
+TAWES_REGEN_ETA_MAX_MIN  = max(30, min(360, int(get_cfg('TAWES', 'REGEN_ETA_MAX_MIN', '180'))))
 # Welche ZAMG-Warntypen sollen berücksichtigt werden (kommagetrennte Typ-IDs oder Namen)
 # Standard: alle außer Hitze (6) und Kälte (7)
 _ZAMG_TYPEN_RAW = get_cfg('ZAMG', 'AKTIVE_TYPEN', '1,2,3,4,5,8')
@@ -939,6 +945,14 @@ def correlate_tawes(initial_history=False):
             _front_kmh_p = naechste.get('FF_kmh') or (w_up_kmh * 0.65)
             eta_physik = max(0, round(naechste['dist_km'] / (_front_kmh_p / 60)))
             eta_physik_station = f'{naechste["name"]} ({naechste["dist_km"]:.0f}km)'
+            # Sanity-Gate (v0.9.76): bei großer Distanz + schwachem Wind liefert die lineare
+            # Extrapolation unrealistische Werte (mehrere Stunden) – als unzuverlässig verwerfen
+            # statt sie als "Ankunft in X Minuten" in den Alarmtext einfließen zu lassen.
+            if eta_physik > TAWES_REGEN_ETA_MAX_MIN:
+                log.debug(f'[TAWES] Physik-ETA {eta_physik}min ({eta_physik_station}, {_front_kmh_p:.1f}km/h) '
+                          f'> {TAWES_REGEN_ETA_MAX_MIN}min – als unzuverlässig verworfen')
+                eta_physik = -1
+                eta_physik_station = ''
 
     ns = upstream[0] if upstream else (nearby[0] if nearby else None)
     n_mit_daten = sum(1 for s in all_st if s.get('FF_kmh') is not None or s.get('FFX_kmh') is not None or s.get('RR') is not None)
@@ -1473,9 +1487,12 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None, tawes_fresh=True, taw
         zr_d = z.get('regen', {})
         R_LBL = ['', 'Regen möglich', 'Regen im Anmarsch', 'Starkregen']
         rp    = f'🌧️ {R_LBL[min(a_r,3)]} (Warnstufe {a_r}/3)'
-        if rr > 0.1:
+        # v0.9.76: _nmm() rundet auf 10 mm/h-Schritte – bei rr knapp über der 0.1mm-Schwelle
+        # (z.B. 0.3 mm/h) ergab das den widersprüchlichen Text "0 mm/h bereits vor Ort".
+        # Menge nur zeigen wenn nach Rundung noch etwas Sichtbares übrig bleibt.
+        if rr > 0.1 and _nmm(rr) > 0:
             rp += f' – {_nmm(rr)} mm/h bereits vor Ort'
-        elif up_mm > 0:
+        elif up_mm > 0 and _nmm(up_mm) > 0:
             rp += f' – {_nmm(up_mm)} mm/h in der näheren Umgebung gemessen'
         if eta_best > 0:    rp += f' | Ankunft in ca. {_neta(eta_best)} Minuten'
         elif eta_best == 0: rp += ' | Regen ist jetzt vor Ort'

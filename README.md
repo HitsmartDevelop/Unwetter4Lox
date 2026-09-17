@@ -64,7 +64,7 @@ Das Plugin fragt alle TAWES-Stationen im einstellbaren Umkreis (Standard: 120 km
 - **Wind-Konsens:** Mindestens 30% der Upstream-Tal-Stationen (absolut mind. 2) müssen Böen ≥ BOEN_ALARM melden. Eine einzelne Station löst nie `alarm/wind` aus. Alpine Stationen (> konfigurierte Seehöhe) werden ausgeschlossen.
 - **Wind-Kaskade:** Erkennt zeitlich gestaffelte Böen upstream (Station weit weg zuerst, dann näher). Mindestens 2 Upstream-Tal-Stationen (keine alpinen) müssen den Böenanstieg zeigen, und das über **mindestens 2 aufeinanderfolgende frische TAWES-Abrufe** (~16 Minuten) – Einzeldetektionen (Messartefakte) lösen keinen Alarm aus. Bei nicht berechenbarer Ankunftszeit sind 3 Bestätigungen nötig. Sind die TAWES-Daten veraltet (API-Ausfall), wird die Kaskade ignoriert. Gibt Stufe 1 als Vorwarnung – auch ohne Konsens-Bestätigung.
 - **Regen upstream:** Wenn Upstream-Stationen Regen melden (nur letzte 30 Min.), bestätigt das den INCA-Nowcast. Alpine Stationen werden hier bewusst einbezogen – Regen auf einem Berggipfel in Windrichtung ist ein valides Vorwarnsignal.
-- **Physik-ETA:** Entfernung der nächsten Upstream-Station mit Regen geteilt durch Windgeschwindigkeit = physikalische Ankunftszeit. Vollständig unabhängig vom INCA-Modell.
+- **Physik-ETA:** Entfernung der nächsten Upstream-Station mit Regen geteilt durch Windgeschwindigkeit = physikalische Ankunftszeit. Vollständig unabhängig vom INCA-Modell. Bei großer Distanz und schwachem Wind ergäbe die lineare Formel unrealistische Werte (mehrere Stunden) – Ergebnisse über dem konfigurierbaren Limit (Standard: 180 Min.) gelten als unzuverlässig und werden verworfen statt als Ankunftszeit angezeigt zu werden.
 - **Lokal-Regen:** Regen innerhalb des konfigurierten Lokal-Umkreises (Standard: 25 km), unabhängig von der Windrichtung. Alpine Stationen ausgeschlossen – Bergregen gilt nicht als lokaler Regen im Tal.
 
 ---
@@ -287,7 +287,7 @@ Standard-Präfix: `unwetter/` (in den Einstellungen änderbar). Alle Topics werd
 | `tawes/alpine_upstream` | Anzahl alpiner Upstream-Stationen (aus Konsens ausgeschlossen) | Ganzzahl |
 | `tawes/regen_upstream` | Regen aus Windrichtung (letzte 30 min) | `0` / `1` |
 | `tawes/regen_upstream_mm` | Max. Upstream-Regen-Intensität | mm/h |
-| `tawes/regen_eta_min` | Geschätzte Ankunftszeit Regenfront (Physik-ETA) | min / `-1` (kein Regen upstream) |
+| `tawes/regen_eta_min` | Geschätzte Ankunftszeit Regenfront (Physik-ETA) | min / `-1` (kein Regen upstream oder ETA unrealistisch) |
 | `tawes/regen_konfidenz` | Konfidenz der Regen-ETA-Berechnung | `0`–`100` |
 | `tawes/front_speed_kmh` | Berechnete Frontgeschwindigkeit | km/h / `0` (unbekannt) |
 | `tawes/regen_lokal` | Regen im Lokal-Umkreis | `0` / `1` |

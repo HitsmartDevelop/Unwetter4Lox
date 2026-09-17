@@ -47,3 +47,6 @@ UPSTREAM_WINKEL_GRAD=45
 WIND_KASKADE_SCHWELLE_PCT=70
 # Wind-Kaskade: Max. ETA in Minuten – Alarm nur wenn Sturmfront in ≤ X Minuten ankommt. Bereich: 30–240.
 WIND_KASKADE_MAX_ETA_MIN=90
+# Regen-Physik-ETA (Distanz Upstream-Station / Windgeschwindigkeit): Werte darüber gelten als
+# unzuverlässig und werden verworfen (statt z.B. "Ankunft in 600 Minuten" anzuzeigen). Bereich: 30–360.
+REGEN_ETA_MAX_MIN=180
