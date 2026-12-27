@@ -7,4 +7,4 @@
 
 - Regeln gehören in `AGENTS.md`, nicht hierher.
 - Für Code-Änderungen, die mehr als trivial sind, den Skill `ai-delegate`
-  verwenden: du planst und prüfst, Codex setzt um.
+  von selbst und ohne Aufforderung verwenden: du planst und prüfst, Codex setzt um.
