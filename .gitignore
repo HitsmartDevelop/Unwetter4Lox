@@ -38,3 +38,6 @@ config/unwetter4lox.cfg
 bin/unwetter4lox_daemon.py_logging_block.txt
 create-plugin-zip.sh
 .playwright-mcp/
+
+# Uebergabedateien der KI-Delegation
+.ai/

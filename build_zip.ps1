@@ -7,9 +7,9 @@ if (Test-Path $zipPath) { [System.IO.File]::Delete((Join-Path $srcDir $zipPath))
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::Open((Join-Path $srcDir $zipPath), 'Create')
 
-$excludeDirs  = @('.git', '.github', '__pycache__', '.claude', 'node_modules', 'log', '.pytest_cache', 'tests', 'data', '.playwright-mcp')
+$excludeDirs  = @('.git', '.github', '__pycache__', '.claude', 'node_modules', 'log', '.pytest_cache', 'tests', 'data', 'docs', '.playwright-mcp')
 $excludeFiles = @('*.zip', '*.pyc', 'aimemory.md', '.gitignore', '.gitattributes', 'build_zip.ps1',
-                  'create-plugin-zip.sh', 'AGENTS.md', 'gemini.md', 'CLAUDE.md',
+                  'create-plugin-zip.sh', 'AGENTS.md', 'gemini.md', 'CLAUDE.md', 'STATUS.md',
                   '*.code-workspace', '*_logging_block.txt')
 
 Get-ChildItem -Path $srcDir -Recurse -File | ForEach-Object {
