@@ -13,6 +13,7 @@ LoxBerry-Plugin: österreichische Unwetterwarnungen (GeoSphere + INCA + TAWES 36
   (ersetzen statt anhängen, höchstens 60 eigene Zeilen; „Aufgaben aus HitMachine“ nicht ändern) und mitcommitten.
 - `AGENTS.md` enthält nur Regeln und dauerhafte Fakten (unter 8 KB). Offene Aufgaben sind GitHub Issues.
 - Es zählt, was gepusht ist: andere Geräte und KIs sehen nur das.
+- **Vor jedem Push:** `python -m pytest tests` über das ganze Projekt, ungefiltert (kein `| head`, `| grep`, `|| true`); es zählt Exit-Code 0. Bricht die Prüfung an einer anderen Datei ab, diese zuerst bereinigen oder melden, nie überspringen.
 
 ## Immer-Ablauf (vor jedem Abschluss, ohne Aufforderung)
 
