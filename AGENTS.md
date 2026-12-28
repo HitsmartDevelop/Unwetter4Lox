@@ -22,7 +22,7 @@ LoxBerry-Plugin: österreichische Unwetterwarnungen (GeoSphere + INCA + TAWES 36
 4. **Plugin-ZIP bauen** nach jeder Code- oder Plugin-Änderung: `.\build_zip.ps1 -Version x.y.z` → `unwetter4Lox-V.x.y.z.zip`. Nie `Compress-Archive`.
 5. Pfad und Version der fertigen ZIP nennen.
 6. `STATUS.md` aktualisieren und im Bericht jeden Punkt oben als erledigt oder offen nennen.
-7. Neue Dauerregeln („immer“, „nie“, „ab jetzt“) sofort hier eintragen.
+7. Zu Beginn `docs/wissen.md` lesen. Neue Dauerregeln („immer“, „nie“, „ab jetzt“) und Erkenntnisse sofort ins Repo (Regel hierher, Wissen nach `docs/wissen.md`), nie nur ins Gedächtnis einer KI.
 
 ## Pflicht-Regeln (Details in `docs/regeln.md` – vor Code-Änderungen vollständig lesen)
 
