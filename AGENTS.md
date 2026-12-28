@@ -14,6 +14,16 @@ LoxBerry-Plugin: österreichische Unwetterwarnungen (GeoSphere + INCA + TAWES 36
 - `AGENTS.md` enthält nur Regeln und dauerhafte Fakten (unter 8 KB). Offene Aufgaben sind GitHub Issues.
 - Es zählt, was gepusht ist: andere Geräte und KIs sehen nur das.
 
+## Immer-Ablauf (vor jedem Abschluss, ohne Aufforderung)
+
+1. Tests laufen lassen: `python -m pytest tests`.
+2. Version gemeinsam erhöhen: `plugin.cfg` und `DAEMON_VERSION` in `bin/unwetter4lox_daemon.py`. `CHANGELOG.md` ergänzen.
+3. `README.md` und `webfrontend/htmlauth/app_help.php` mitziehen, als zeitlose Beschreibung ohne „neu in Version …“. Versionshinweise nur in `CHANGELOG.md`.
+4. **Plugin-ZIP bauen** nach jeder Code- oder Plugin-Änderung: `.\build_zip.ps1 -Version x.y.z` → `unwetter4Lox-V.x.y.z.zip`. Nie `Compress-Archive`.
+5. Pfad und Version der fertigen ZIP nennen.
+6. `STATUS.md` aktualisieren und im Bericht jeden Punkt oben als erledigt oder offen nennen.
+7. Neue Dauerregeln („immer“, „nie“, „ab jetzt“) sofort hier eintragen.
+
 ## Pflicht-Regeln (Details in `docs/regeln.md` – vor Code-Änderungen vollständig lesen)
 
 - **Commit-Messages:** nie „Claude“, „Gemini“, „AGENTS“, „AI“ o. Ä. erwähnen, keine Attributionszeilen (auf Deutsch, neutral).
