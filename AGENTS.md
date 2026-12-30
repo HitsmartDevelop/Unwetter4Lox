@@ -9,7 +9,7 @@ LoxBerry-Plugin: österreichische Unwetterwarnungen (GeoSphere + INCA + TAWES 36
 
 ## Stand und Übergabe (verbindlich für jede KI)
 
-- **Zu Beginn:** `STATUS.md` lesen. **Vor dem Ende:** dort Stand, nächsten Schritt und offene Probleme aktualisieren
+- **Zu Beginn:** `STATUS.md` lesen. **Vor dem Ende:** dort Stand und Hinweise (keine To-Dos) aktualisieren
   (ersetzen statt anhängen, höchstens 60 eigene Zeilen; „Aufgaben aus HitMachine“ nicht ändern) und mitcommitten.
 - `AGENTS.md` enthält nur Regeln und dauerhafte Fakten (unter 8 KB). Offene Aufgaben sind GitHub Issues.
 - Es zählt, was gepusht ist: andere Geräte und KIs sehen nur das.
@@ -47,3 +47,8 @@ LoxBerry-Plugin: österreichische Unwetterwarnungen (GeoSphere + INCA + TAWES 36
 
 Aufträge aus HitMachine: umsetzen und lokal committen, nicht pushen und keinen PR öffnen (macht der Orchestrator).
 Nur den beauftragten Umfang ändern, weitere Funde als Issue nennen, am Ende kurz zusammenfassen.
+
+## To-Dos
+
+- **Jede offene Aufgabe ist ein GitHub Issue**, auch nächste Schritte und offene Probleme (vorher auf Duplikate prüfen,
+  kein Freigabe-Label). `STATUS.md` und andere MD-Dateien führen keine To-Do-Listen.

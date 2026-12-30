@@ -52,9 +52,10 @@ plus new files. Check against the acceptance criteria only.
 At most 2 rounds (update the plan, run the builder again). Then fix it yourself.
 
 ## 6. Hand over
-Update `STATUS.md` (state, next step, open problems), then commit as the project rules say.
+Update `STATUS.md` (state only, no to-do lists), file open tasks and problems as GitHub issues,
+then commit as the project rules say.
 Tell the user in a few lines which builder did what, the test result and what is open.
 
 ## Without Claude
 If Claude is out of quota, any AI can continue: read `AGENTS.md`, `STATUS.md`
-and `.ai/plan.md` (local only, so write the next step into `STATUS.md`).
+and `.ai/plan.md` (local only, so put the next step into the GitHub issue).
