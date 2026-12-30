@@ -227,6 +227,7 @@ Standard-Präfix: `unwetter/` (in den Einstellungen änderbar). Alle Topics werd
 | `alarm/regen_trend` | Intensitätstrend | `stark_zunehmend` / `zunehmend` / `stabil` / `abnehmend` / `unbekannt` |
 | `alarm/wind_quelle` | Welche Quelle hat `alarm/wind` ausgelöst | Text |
 | `alarm/regen_quelle` | Welche Quelle hat `alarm/regen` ausgelöst | Text |
+| `alarm/details` | Exakte Werte zur Meldung | z.B. `💨 Böen bis 40 km/h aus W \| Regen-Ankunft in ca. 25 Minuten \| Prognose-Zuverlässigkeit: wahrscheinlich` (nicht für Push gedacht) |
 | `alarm/zusammenfassung` | Lesbarer Alarmtext | z.B. `🌧️ Regen im Anmarsch (Warnstufe 2/3) – 8.5 mm/h in der näheren Umgebung gemessen \| Ankunft in ca. 12 Minuten \| Radar + Wetterstationen bestätigt` |
 | `alarm/entwarnung` | Wechselt einmalig auf `1` wenn Alarm endet | `0` / `1` |
 
@@ -263,7 +264,7 @@ Standard-Präfix: `unwetter/` (in den Einstellungen änderbar). Alle Topics werd
 | `inca/bald_graupel` | Graupel möglich | `0` / `1` |
 | `inca/bald_sturm_30` | Böen ≥ BOEN_ALARM in < 30 min | `0` / `1` |
 | `inca/bald_sturm_60` | Böen ≥ BOEN_ALARM in < 60 min | `0` / `1` |
-| `inca/pt` | Niederschlagstyp jetzt (Code) | `1`=Regen, `2`=Schnee, `3`=Schneeregen, `4`=Graupel, `5`=Hagel, `255`=kein |
+| `inca/pt` | Niederschlagstyp jetzt (Code) | `1`=Regen, `3`=gefrierender Regen, `5`=Schnee, `6`=nasser Schnee, `7`=Schneeregen, `8`=Eiskörner, `255`=kein |
 | `inca/pt_name` | Niederschlagstyp jetzt (Text) | `Regen`, `Schnee`, … |
 | `inca/pt_bald` | Typ des nächsten Regens (Code) | wie `inca/pt` |
 | `inca/pt_bald_name` | Typ des nächsten Regens (Text) | z.B. `Regen` |
@@ -319,9 +320,9 @@ Bei `alarm/gesamt = 0` enthält `notification/alle` den Tageswarnung-Text oder i
 
 **Spam-Schutz – gestaffelte Gate-Mechanismen:**
 
-- **`alarm/zusammenfassung`:** Primär ein **Level-Gate** – neu veröffentlicht wenn sich `alarm/gesamt` ändert (0→1, 1→2, zurück). Der Topic bleibt innerhalb des gleichen Levels stabil – ideal für Loxone-Automatisierungen die auf Zustandswechsel triggern. Zusätzlich als Selbstheilung: ein **Inhalts-Gate** (fängt einen bei kurzem MQTT-Ausfall verpassten Publish im nächsten Zyklus auf) und ein **30-Minuten-Heartbeat** (begrenzt die maximale Standzeit). Beim Daemon-Start wird der Topic einmal neu gesendet, damit die im Broker gespeicherte Meldung immer zum tatsächlichen Alarm passt. Bei `alarm/gesamt = 0` wird eine leere Meldung gesendet (löscht die gespeicherte Meldung).
+- **`alarm/zusammenfassung`:** Primär ein **Level-Gate** – neu veröffentlicht wenn sich `alarm/gesamt` ändert (0→1, 1→2, zurück). Der Topic bleibt innerhalb des gleichen Levels stabil – ideal für Loxone-Automatisierungen die auf Zustandswechsel triggern. Zusätzlich als Selbstheilung: ein **Inhalts-Gate** (fängt einen bei kurzem MQTT-Ausfall verpassten Publish im nächsten Zyklus auf) und ein **4-Stunden-Heartbeat** (begrenzt die maximale Standzeit). Der Text ist bewusst **grob und stabil**: Wind als Band (z.B. „Böen 30–60 km/h", mit Hysterese), Regen-Ankunft als Zeitfenster (z.B. „in 15–30 Minuten"). Exakte Werte, Windrichtung, Regenmenge, Zuverlässigkeit und die Gültigkeitszeit der amtlichen Warnung („Wind-Warnung gültig bis morgen 16:00") stehen in `alarm/details`. Beim Daemon-Start wird der Topic einmal neu gesendet, damit die im Broker gespeicherte Meldung immer zum tatsächlichen Alarm passt. Während einer Wetterlage werden nur Verschärfungen gemeldet (höhere Stufe, höheres Windband, neue Gefahr, neue amtliche Warnung). Eine Aufhebung (Level ≥1 → 0) wird erst gemeldet, wenn 2 Stunden ununterbrochen Level 0 herrscht (`[NOTIFICATIONS] ENTWARNUNG_NACH_MIN`, Standard 120) – so erzeugt ein Wind, der um die Schwelle pendelt, keine Entwarnung plus Neu-Alarm. Bei `alarm/gesamt = 0` wird dann eine leere Meldung gesendet (löscht die gespeicherte Meldung).
 
-- **`notification/alle`:** Level-Gate + 30-Minuten-Heartbeat + Neu-Send beim Daemon-Start. Textänderungen bei gleichem Level (ETA-Drift, Windrichtungswechsel) lösen keinen Publish aus. Zusätzlich per Einstellung **„Mindest-Alarmstufe für Notification"** filterbar (Stufe 1/2/3) – unterhalb der gewählten Stufe bleibt nur dieses eine Topic leer, `alarm/zusammenfassung` und die Detail-Notifications zeigen den Alarm weiterhin unverändert an.
+- **`notification/alle`:** Level-Gate + Textänderungs-Gate + 4-Stunden-Heartbeat + Neu-Send beim Daemon-Start. Da der Text grob/stabil ist (Wind-Band, Zeitfenster), löst nur eine echte Änderung (z.B. Wind-Band 30–60 → 60–90 km/h) einen Publish aus – keine Kleinschwankungen. Zusätzlich per Einstellung **„Mindest-Alarmstufe für Notification"** filterbar (Stufe 1/2/3) – unterhalb der gewählten Stufe bleibt nur dieses eine Topic leer, `alarm/zusammenfassung` und die Detail-Notifications zeigen den Alarm weiterhin unverändert an.
 
 - **`notification/tawes`, `notification/inca`:** Inhalts-Gate mit 30-Minuten-Mindestabstand bei gleichem Level. Die Texte runden Messwerte grob (Wind: 10 km/h, Regen: 10 mm/h, ETA: 5 Min.), sodass kleine Messschwankungen die Formulierung nicht ändern.
 

@@ -161,7 +161,8 @@ render_header('app_help');
 <tr><td><code>alarm/konfidenz</code></td><td>0–100</td><td>Sicherheits-Score</td></tr>
 <tr><td><code>alarm/eta_min</code></td><td>Min / -1</td><td>Beste ETA-Schätzung (-1 = unbekannt)</td></tr>
 <tr><td><code>alarm/regen_trend</code></td><td>Text</td><td>stark_zunehmend / zunehmend / stabil / abnehmend / unbekannt</td></tr>
-<tr><td><code>alarm/zusammenfassung</code></td><td>Text</td><td>Lesbarer Alarmtext</td></tr>
+<tr><td><code>alarm/zusammenfassung</code></td><td>Text</td><td>Lesbarer Alarmtext (grob: Wind-Band, Zeitfenster)</td></tr>
+<tr><td><code>alarm/details</code></td><td>Text</td><td>Exakte Werte (km/h, Richtung, mm/h, ETA, Zuverlässigkeit, Warn-Gültigkeit) – nicht für Push</td></tr>
 <tr><td><code>alarm/entwarnung</code></td><td>0 / 1</td><td>Einmalig 1 wenn Alarm auf 0 fällt</td></tr>
 </tbody></table>
 </div>
@@ -194,7 +195,7 @@ render_header('app_help');
 <tr><td><code>inca/fx_max_30min</code></td><td>km/h</td><td>Max. Böen in den nächsten 30 Minuten</td></tr>
 <tr><td><code>inca/fx_max_60min</code></td><td>km/h</td><td>Max. Böen in der nächsten Stunde → bestimmt alarm/wind</td></tr>
 <tr><td><code>inca/rr</code></td><td>mm/h</td><td>Aktuelle Niederschlagsintensität</td></tr>
-<tr><td><code>inca/pt</code></td><td>1/2/3/4/5/255</td><td>Typ: 1=Regen, 2=Schnee, 3=Schneeregen, 4=Graupel, 5=Hagel, 255=kein</td></tr>
+<tr><td><code>inca/pt</code></td><td>1/2/3/4/5/255</td><td>Typ: 1=Regen, 3=gefrierender Regen, 5=Schnee, 6=nasser Schnee, 7=Schneeregen, 8=Eiskörner, 255=kein</td></tr>
 <tr><td><code>inca/bald_regen</code></td><td>0 / 1</td><td>Regen in &lt;30 Min – kein alarm-Trigger, nur Info</td></tr>
 <tr><td><code>inca/bald_hagel</code></td><td>0 / 1</td><td>Hagel möglich in &lt;60 Min</td></tr>
 <tr><td><code>inca/bald_graupel</code></td><td>0 / 1</td><td>Graupel möglich in &lt;60 Min</td></tr>
@@ -413,15 +414,15 @@ render_header('app_help');
 <details class="sl-details-nested">
 <summary>Wie oft werden MQTT-Notifications gesendet?</summary>
 <div class="sl-details-body">
-<p><b><code>alarm/zusammenfassung</code>:</b> Primär ein <b>Level-Gate</b> – gesendet wenn sich das Alarm-Level ändert (0→1 erster Alarm, 1→2 Eskalation, Entwarnung zurück auf 0). Solange das Level gleich bleibt, bleibt der Topic stabil – ideal für Loxone-Automatisierungen die auf Zustandswechsel triggern. Zusätzlich als Selbstheilung: ein Inhalts-Gate (holt einen bei kurzem MQTT-Ausfall verpassten Publish nach) und ein 30-Minuten-Heartbeat. Beim Daemon-Start wird der Topic einmal neu gesendet, damit die gespeicherte Meldung im Broker immer zum tatsächlichen Alarm passt.</p>
-<p><b><code>notification/alle</code> – Level-Gate + 30-Minuten-Heartbeat:</b> Textänderungen bei gleichem Level (ETA-Drift, Windrichtungswechsel) lösen keine Meldung aus. Über die Einstellung „Mindest-Alarmstufe für Notification" lässt sich zusätzlich festlegen, ab welcher Stufe dieses Topic überhaupt Inhalt bekommt (z.B. nur ab Stufe 2, um bei bloßer „Vorsicht" keine Push-Meldung zu erhalten) – <code>alarm/zusammenfassung</code> und die Detail-Notifications sind davon nicht betroffen.</p>
+<p><b><code>alarm/zusammenfassung</code>:</b> Primär ein <b>Level-Gate</b> – gesendet wenn sich das Alarm-Level ändert (0→1 erster Alarm, 1→2 Eskalation, Entwarnung zurück auf 0). Solange das Level gleich bleibt, bleibt der Topic stabil – ideal für Loxone-Automatisierungen die auf Zustandswechsel triggern. Zusätzlich als Selbstheilung: ein Inhalts-Gate (holt einen bei kurzem MQTT-Ausfall verpassten Publish nach) und ein 4-Stunden-Heartbeat. Der Text ist bewusst grob und stabil (Wind als Band wie „Böen 30–60 km/h", Regen-Ankunft als Zeitfenster) – exakte Werte und die Gültigkeitszeit der amtlichen Warnung stehen in <code>alarm/details</code>. Beim Daemon-Start wird der Topic einmal neu gesendet, damit die gespeicherte Meldung im Broker immer zum tatsächlichen Alarm passt. Während einer Wetterlage werden nur Verschärfungen gemeldet (höhere Stufe, höheres Windband, neue Gefahr, neue amtliche Warnung). Eine Aufhebung wird erst nach 2 Stunden ununterbrochen „kein Alarm" gemeldet (<code>ENTWARNUNG_NACH_MIN</code>).</p>
+<p><b><code>notification/alle</code> – Level-Gate + Textänderung + 4-Stunden-Heartbeat:</b> Da der Text grob/stabil ist, löst nur eine echte Änderung (z.B. Wind-Band springt von 30–60 auf 60–90 km/h) eine Meldung aus, keine Kleinschwankungen. Über die Einstellung „Mindest-Alarmstufe für Notification" lässt sich zusätzlich festlegen, ab welcher Stufe dieses Topic überhaupt Inhalt bekommt (z.B. nur ab Stufe 2, um bei bloßer „Vorsicht" keine Push-Meldung zu erhalten) – <code>alarm/zusammenfassung</code> und die Detail-Notifications sind davon nicht betroffen.</p>
 <p><b><code>notification/tawes</code>, <code>notification/inca</code> – Inhalts-Gate</b> mit 30-Minuten-Mindestabstand bei gleichem Level. Zahlenwerte werden gerundet, damit kleine Messschwankungen keine Meldung auslösen:</p>
 <ul>
     <li><b>Wind:</b> 10 km/h-Schritte – 41–49 km/h erscheinen als „40 km/h" oder „50 km/h"</li>
     <li><b>Regen:</b> 10 mm/h-Schritte – 8–14 mm/h erscheinen als „10 mm/h"</li>
     <li><b>ETA:</b> 5-Minuten-Schritte – 47 Minuten erscheint als „45 Minuten"</li>
 </ul>
-<p><b><code>notification/geosphere</code>, <code>notification/tageswarnung</code> – Inhalts-Gate + 30-Minuten-Heartbeat:</b> gesendet nur bei echter Textänderung, beim Daemon-Start oder spätestens alle 30 Minuten – gleiches Muster wie <code>alarm/zusammenfassung</code>.</p>
+<p><b><code>notification/geosphere</code>, <code>notification/tageswarnung</code> – Inhalts-Gate + 4-Stunden-Heartbeat:</b> gesendet nur bei echter Textänderung, beim Daemon-Start oder spätestens alle 4 Stunden – gleiches Muster wie <code>alarm/zusammenfassung</code>.</p>
 <p>Der zu einem Topic gehörende Merker wird nur fortgeschrieben wenn die Veröffentlichung tatsächlich erfolgreich war – geht ein Publish bei kurzem Verbindungsabriss verloren, wird er im nächsten Zyklus wiederholt. Die Alarm-Berechnung selbst bleibt von der Rundung unberührt.</p>
 </div>
 </details>

@@ -1,5 +1,5 @@
 """Unwetter4Lox Daemon – GeoSphere (ZAMG) + INCA + TAWES 360° -> MQTT"""
-DAEMON_VERSION = '0.9.78'
+DAEMON_VERSION = '0.9.85'
 import os, sys, json, time, logging, configparser, urllib.request, signal, subprocess, glob, threading, math, re, traceback, socket
 try: import fcntl  # Exklusiv-Lock – nur auf Linux/LoxBerry verfügbar
 except ImportError: fcntl = None
@@ -395,7 +395,16 @@ T = {
 L = T.get(LBLANG, T['en'])
 WARN_TYPES = {1: 'wind', 2: 'regen', 3: 'schnee', 4: 'glatteis', 5: 'gewitter', 6: 'hitze', 7: 'kaelte'}
 STUFE_NAME = {0: 'KEINE', 1: 'GELB', 2: 'ORANGE', 3: 'ROT', 4: 'LILA'} if LBLANG == 'de' else {0: 'NONE', 1: 'YELLOW', 2: 'ORANGE', 3: 'RED', 4: 'EXTREME'}
-PT_NAME    = {255: L['pt_none'], 1: 'Regen' if LBLANG=='de' else 'Rain', 2: 'Schnee' if LBLANG=='de' else 'Snow', 3: 'Schneeregen' if LBLANG=='de' else 'Sleet', 4: 'Graupel', 5: 'Hagel' if LBLANG=='de' else 'Hail'}
+# v0.9.84: Codes anhand der Live-Daten der Nowcast-API verifiziert (Code 5 tritt bei -10 °C auf = SCHNEE, Code 7
+# bei +2 °C mit leichtem Niederschlag = Schneeregen/Mischniederschlag). Die API liefert KEINEN Hagel-Code –
+# die frühere Zuordnung 5=Hagel löste bei jedem Schneefall eine Hagelwarnung aus.
+# Tabelle entspricht der gängigen Niederschlagsart-Kodierung (ECMWF-Stil); 2/4 sind nicht belegt.
+PT_NAME    = {255: L['pt_none'], 1: 'Regen' if LBLANG=='de' else 'Rain',
+              3: 'Gefrierender Regen' if LBLANG=='de' else 'Freezing rain',
+              5: 'Schnee' if LBLANG=='de' else 'Snow',
+              6: 'Nasser Schnee' if LBLANG=='de' else 'Wet snow',
+              7: 'Schneeregen' if LBLANG=='de' else 'Sleet',
+              8: 'Eiskörner' if LBLANG=='de' else 'Ice pellets'}
 
 def fmt_dt(epoch_s):
     d, now = datetime.fromtimestamp(epoch_s, tz=timezone.utc).astimezone(), datetime.now().astimezone()
@@ -440,7 +449,18 @@ _prev_notif_tages         = ''    # Inhalts-Gate: letzter publizierter notificat
 _prev_notif_tages_ts      = 0.0   # Zeitstempel der letzten notification/tageswarnung-Veröffentlichung (Heartbeat)
 _prev_alarm_gesamt        = -1    # Level-Gate: letztes publiziertes Alarm-Level (−1 = noch nie publiziert)
 _prev_zusammenfassung     = ''    # Inhalts-Gate: letzter publizierter alarm/zusammenfassung Text
-_prev_zusammenfassung_ts  = 0.0   # Zeitstempel der letzten alarm/zusammenfassung-Veröffentlichung (Heartbeat)
+_HEARTBEAT_S              = 14400  # v0.9.79: Heartbeat 4 h (vorher 30 Min) – identische Texte erzeugten sonst alle 30 Min eine Loxone-Meldung
+# v0.9.85: Alarm-Aufhebung erst nach so langer Zeit ununterbrochen Level 0 melden (Standard 120 Min; vorher fest 30 Min –
+# Böen um die Schwelle erzeugten über Nacht mehrmals Entwarnung und Neu-Alarm). [NOTIFICATIONS] ENTWARNUNG_NACH_MIN
+try:
+    _CLEAR_HOLD_S = max(0, min(720, int(get_cfg('NOTIFICATIONS', 'ENTWARNUNG_NACH_MIN', '120')))) * 60
+except ValueError:
+    _CLEAR_HOLD_S = 7200
+# v0.9.85: höchster in der laufenden Wetterlage bereits gemeldeter Stand je Gefahr (leer = keine Lage aktiv)
+_episode                  = {}
+_zero_since               = 0.0   # Beginn der aktuellen Level-0-Phase (0 = kein Level-0 seit letztem Alarm)
+_prev_details             = ''    # Gate: letzter publizierter alarm/details Text
+_prev_zusammenfassung_ts  = 0.0  # Zeitstempel der letzten alarm/zusammenfassung-Veröffentlichung (Heartbeat)
 _fail_streak              = {'zamg': 0, 'inca': 0, 'tawes': 0}  # aufeinanderfolgende API-Fehlversuche pro Quelle
 # Ab wie vielen aufeinanderfolgenden Fehlversuchen eine Quelle als "Fehler" gemeldet wird
 # (status, status/api_fehler, status/*_ok → Loxone-Push). INCA (GeoSphere-Nowcast) ist
@@ -620,8 +640,8 @@ def fetch_json(url, provider, retries=2, timeout=22):
             if not _transient:
                 return None
         except Exception as e:
-            _last_err = e
-            log.error(f'HTTP {provider}: {e} | {url[:120]}')
+            _last_err = f'{type(e).__name__}: {e}'
+            log.error(f'HTTP {provider}: {type(e).__name__}: {e} | {url[:120]}')
     log.error(f'HTTP {provider}: nach {retries + 1} Versuchen aufgegeben ({_last_err})')
     return None
 
@@ -1217,8 +1237,9 @@ def fetch_inca():
                 if i < len(serie):
                     t = _parse_iso(ts)  # int Unix-Timestamp
                     if t <= now.timestamp() + 3600:
-                        if serie[i] == 5: res['bald_hagel'] = 1
-                        if serie[i] == 4: res['bald_graupel'] = 1
+                        # v0.9.84: kein Hagel-Code in der API (5 = Schnee!) → bald_hagel bleibt 0;
+                        # 8 = Eiskörner wird als bald_graupel (Information, kein Hagel-Alarm) geführt
+                        if serie[i] == 8: res['bald_graupel'] = 1
         _inca_last_good.update({k: res[k] for k in _INCA_PARAM_FELDER[param]})
     if len(_fehler) == 4:
         log.error('INCA: Alle 4 Parameter fehlgeschlagen')
@@ -1257,6 +1278,33 @@ def _neta(v):  # ETA-Rundung: fein bei < 60 Min (5-Min), grob bei ≥ 60 Min (15
     # v0.9.70: arithmetische Rundung (int(x+0.5)) statt round() – kein Banker's Rounding (konsistent zu _nkm/_nmm)
     if v < 60: return max(5, int(v / 5 + 0.5) * 5)
     return int(v / 15 + 0.5) * 15 or 15
+
+# v0.9.79: Stabile Push-Texte. Die Zusammenfassung enthält nur noch GROBE Stufen (Wind-Band,
+# ETA-Fenster) – die exakten Werte stehen in alarm/details. Dadurch ändert sich der Text
+# nicht mehr bei jeder 10-km/h-Schwankung der Prognose (live: ~20 Meldungen an einem Tag).
+_wind_band_idx = -1   # zuletzt angezeigtes Wind-Band (Hysterese), -1 = keine aktive Windwarnung
+_WIND_BAND_BREITE = 30   # km/h pro Band
+_WIND_BAND_HYST   = 10   # km/h: nach unten wechselt das Band erst, wenn der Wert deutlich darunter liegt
+
+def _wind_band_label(peak):
+    """Grobes Wind-Band mit Hysterese: nach oben sofort, nach unten erst mit 10 km/h Abstand."""
+    global _wind_band_idx
+    raw = int(float(peak or 0) // _WIND_BAND_BREITE)
+    if _wind_band_idx < 0 or raw > _wind_band_idx:
+        _wind_band_idx = raw
+    elif raw < _wind_band_idx and float(peak or 0) < _wind_band_idx * _WIND_BAND_BREITE - _WIND_BAND_HYST:
+        _wind_band_idx = raw
+    idx = _wind_band_idx
+    if idx <= 0: return f'unter {_WIND_BAND_BREITE} km/h'
+    return f'{idx * _WIND_BAND_BREITE}–{(idx + 1) * _WIND_BAND_BREITE} km/h'
+
+def _eta_band_label(v):
+    """Grobes ETA-Fenster statt minutengenauer Angabe."""
+    v = float(v or 0)
+    if v <= 15: return 'in den nächsten 15 Minuten'
+    if v <= 30: return 'in 15–30 Minuten'
+    if v <= 60: return 'in 30–60 Minuten'
+    return 'in über einer Stunde'
 
 def build_alarm(zamg, inca, tawes, prev_alarm, trend=None, tawes_fresh=True, tawes_stale=False):
     """Multi-Source Alarm-Fusion mit Konfidenz-Scoring und Trend-Eskalation.
@@ -1404,14 +1452,15 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None, tawes_fresh=True, taw
     # jetzt wie bei Wind/Regen/Gewitter auch für Hagel und Schnee/Glatteis Alarm-Stufe 3.
     _zh_d = z.get('hagel', {})
     a_h = _stufe_al(_zh_d.get('stufe', 0)) if (_zh_d.get('aktiv') or _zh_d.get('bald')) else 0
-    if i.get('bald_hagel',0) or i.get('bald_graupel',0): a_h = max(a_h, 1)
+    # v0.9.84: INCA-Niederschlagsart löst keinen Hagel-Alarm mehr aus (API kennt keinen Hagel; Schnee wurde fälschlich als Hagel gewertet)
 
     _zs_d = z.get('schnee', {}); _ze_d = z.get('glatteis', {})
     a_s = max(
         _stufe_al(_zs_d.get('stufe', 0)) if (_zs_d.get('aktiv') or _zs_d.get('bald')) else 0,
         _stufe_al(_ze_d.get('stufe', 0)) if (_ze_d.get('aktiv') or _ze_d.get('bald')) else 0
     )
-    if i.get('pt_jetzt',255) in (2,3): a_s = max(a_s, 1)
+    # v0.9.84: nur Glatteis-Typen (3 gefrierender Regen, 8 Eiskörner) – normaler Schnee/Schneeregen löst bewusst keinen Alarm aus
+    if i.get('pt_jetzt',255) in (3,8): a_s = max(a_s, 1)
 
     a_ges = max(a_w, a_r, a_g, a_h, a_s)
     # Konfidenz: Basis 40 Punkte wenn ZAMG-Warnung aktiv/bald, 20 Punkte für INCA-basierte Signale
@@ -1463,8 +1512,12 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None, tawes_fresh=True, taw
                ('zuverlässig'     if konfidenz >= 60 else
                ('wahrscheinlich'  if konfidenz >= 40 else 'unsicher')))
     parts = []
+    det   = []   # exakte Werte für alarm/details (ändern sich häufig – NICHT im Push-Text)
 
     # --- WIND ---
+    global _wind_band_idx
+    if a_w <= 0:
+        _wind_band_idx = -1   # Windwarnung beendet → nächste Episode startet ohne Hysterese-Altlast
     if a_w > 0:
         zw_d    = z.get('wind', {})
         peak    = max(fx60, i.get('fx_jetzt', 0) or 0, w_up)
@@ -1472,17 +1525,22 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None, tawes_fresh=True, taw
         W_LBL   = ['', 'Böen erwartet', 'Sturm erwartet', 'Extremsturm']
         w_part  = f'💨 {W_LBL[min(a_w,3)]} (Warnstufe {a_w}/3)'
         if peak > 0:
-            w_part += f' – Böen bis {_nkm(peak)} km/h'
-            if wr_name: w_part += f' aus {wr_name}'
-        w_part += f' | {_w_quelle(zw_d, wq)}'
-        # Kaskade: ETA in Zusammenfassung einbauen (fehlt sonst komplett in notification/alle)
+            w_part += f' – Böen {_wind_band_label(peak)}'
+            det.append(f'💨 Böen bis {_nkm(peak)} km/h' + (f' aus {wr_name}' if wr_name else ''))
+        # v0.9.80b: Quelle im Push-Text nur grob (amtlich ODER Radar/Stationen) – die genaue Quelle
+        # wechselt zwischen INCA/TAWES/Kaskade hin und her und erzeugte sonst Text-Änderungen
+        # bei identischem Wind-Band. Genaue Quelle → alarm/details.
+        w_q = _w_quelle(zw_d, wq)
+        w_part += f' | {w_q if zw_d.get("stufe") else "Wetterradar / Wetterstationen"}'
+        if not zw_d.get('stufe'): det.append(f'Quelle Wind: {w_q}')
+        # Kaskade: ETA nur in den Details (minutengenau, schwankt stark)
         if 'TAWES_KASKADE' in wq:
             _keta = t.get('wind_kaskade_eta_min', -1)
-            if _keta > 0: w_part += f' – Ankunft in ~{_neta(_keta)} Min'
+            if _keta > 0: det.append(f'Sturmfront-Ankunft in ~{_neta(_keta)} Min')
         if zw_d.get('aktiv') and zw_d.get('end_epoch', 0) > 0:
-            w_part += f' | Warnung gültig bis {fmt_dt(zw_d["end_epoch"])}'
+            det.append(f'Wind-Warnung gültig bis {fmt_dt(zw_d["end_epoch"])}')
         elif zw_d.get('bald') and zw_d.get('start_epoch', 0) > 0:
-            w_part += f' | Warnung gültig ab {fmt_dt(zw_d["start_epoch"])}'
+            det.append(f'Wind-Warnung gültig ab {fmt_dt(zw_d["start_epoch"])}')
         parts.append(w_part)
 
     # --- REGEN ---
@@ -1493,20 +1551,25 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None, tawes_fresh=True, taw
         # v0.9.76: _nmm() rundet auf 10 mm/h-Schritte – bei rr knapp über der 0.1mm-Schwelle
         # (z.B. 0.3 mm/h) ergab das den widersprüchlichen Text "0 mm/h bereits vor Ort".
         # Menge nur zeigen wenn nach Rundung noch etwas Sichtbares übrig bleibt.
+        # v0.9.79: Push-Text nur mit grobem ETA-Fenster; Menge/Trend/genaue ETA → alarm/details
         if rr > 0.1 and _nmm(rr) > 0:
-            rp += f' – {_nmm(rr)} mm/h bereits vor Ort'
+            det.append(f'🌧️ {_nmm(rr)} mm/h bereits vor Ort')
         elif up_mm > 0 and _nmm(up_mm) > 0:
-            rp += f' – {_nmm(up_mm)} mm/h in der näheren Umgebung gemessen'
-        if eta_best > 0:    rp += f' | Ankunft in ca. {_neta(eta_best)} Minuten'
+            det.append(f'🌧️ {_nmm(up_mm)} mm/h in der näheren Umgebung gemessen')
+        if eta_best > 0:
+            rp += f' | Ankunft {_eta_band_label(eta_best)}'
+            det.append(f'Regen-Ankunft in ca. {_neta(eta_best)} Minuten')
         elif eta_best == 0: rp += ' | Regen ist jetzt vor Ort'
         if zr_d.get('aktiv') and zr_d.get('end_epoch', 0) > 0:
-            rp += f' | Warnung gültig bis {fmt_dt(zr_d["end_epoch"])}'
+            det.append(f'Regen-Warnung gültig bis {fmt_dt(zr_d["end_epoch"])}')
         elif zr_d.get('bald') and zr_d.get('start_epoch', 0) > 0:
-            rp += f' | Warnung gültig ab {fmt_dt(zr_d["start_epoch"])}'
-        if regen_trend == 'stark_zunehmend': rp += ' | Intensität nimmt rasch zu'
-        elif regen_trend == 'zunehmend':     rp += ' | Intensität nimmt zu'
-        elif regen_trend == 'abnehmend':     rp += ' | Lässt nach'
-        rp += f' | {_r_quelle(zr_d, rq)}'
+            det.append(f'Regen-Warnung gültig ab {fmt_dt(zr_d["start_epoch"])}')
+        if regen_trend == 'stark_zunehmend': det.append('Regen-Intensität nimmt rasch zu')
+        elif regen_trend == 'zunehmend':     det.append('Regen-Intensität nimmt zu')
+        elif regen_trend == 'abnehmend':     det.append('Regen lässt nach')
+        r_q = _r_quelle(zr_d, rq)
+        rp += f' | {r_q if zr_d.get("stufe") else "Wetterradar / Wetterstationen"}'
+        if not zr_d.get('stufe'): det.append(f'Quelle Regen: {r_q}')
         parts.append(rp)
 
     # --- GEWITTER ---
@@ -1523,9 +1586,9 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None, tawes_fresh=True, taw
             g_src = 'Wetterradar-Prognose'
         g_part = f'⚡ {G_LBL[min(a_g,3)]} (Warnstufe {a_g}/3) | Blitz und Donner erwartet | {g_src}'
         if zg_d.get('aktiv') and zg_d.get('end_epoch', 0) > 0:
-            g_part += f' | Warnung gültig bis {fmt_dt(zg_d["end_epoch"])}'
+            det.append(f'Gewitter-Warnung gültig bis {fmt_dt(zg_d["end_epoch"])}')
         elif zg_d.get('bald') and zg_d.get('start_epoch', 0) > 0:
-            g_part += f' | Warnung gültig ab {fmt_dt(zg_d["start_epoch"])}'
+            det.append(f'Gewitter-Warnung gültig ab {fmt_dt(zg_d["start_epoch"])}')
         parts.append(g_part)
 
     # --- HAGEL ---
@@ -1540,7 +1603,7 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None, tawes_fresh=True, taw
             h_src = 'Graupel laut Wetterradar möglich'
         h_part = f'🌨 Hagelgefahr (Warnstufe {a_h}/3) | Schäden an Fahrzeugen und Pflanzen möglich | {h_src}'
         if zh_d.get('aktiv') and zh_d.get('end_epoch', 0) > 0:
-            h_part += f' | Warnung gültig bis {fmt_dt(zh_d["end_epoch"])}'
+            det.append(f'Hagel-Warnung gültig bis {fmt_dt(zh_d["end_epoch"])}')
         parts.append(h_part)
 
     # --- SCHNEE / EIS ---
@@ -1552,14 +1615,17 @@ def build_alarm(zamg, inca, tawes, prev_alarm, trend=None, tawes_fresh=True, taw
         s_src = f'Amtliche Warnung {sf_s} (GeoSphere Austria)' if zse_d.get('stufe') else 'Wetterradar-Prognose'
         s_part = f'❄️ Schnee- und Glatteisgefahr (Warnstufe {a_s}/3) | Rutschgefahr auf Straßen möglich | {s_src}'
         if zse_d.get('aktiv') and zse_d.get('end_epoch', 0) > 0:
-            s_part += f' | Warnung gültig bis {fmt_dt(zse_d["end_epoch"])}'
+            det.append(f'Schnee/Glatteis-Warnung gültig bis {fmt_dt(zse_d["end_epoch"])}')
         parts.append(s_part)
 
+    # v0.9.79: Zuverlässigkeit schwankt zyklisch (wahrscheinlich ↔ zuverlässig ↔ sehr zuverlässig)
+    # und war der zweithäufigste Auslöser für Text-Änderungen → nur noch in alarm/details.
     if parts and konfidenz >= 40:
-        parts.append(f'Prognose-Zuverlässigkeit: {kfz_txt}')
+        det.append(f'Prognose-Zuverlässigkeit: {kfz_txt}')
     zusf = ' | '.join(parts) if parts else ('Entwarnung – kein Unwetter mehr aktiv' if entw else '')
+    details = ' | '.join(det)
 
-    return {'gesamt':a_ges,'wind':a_w,'regen':a_r,'gewitter':a_g,'hagel':a_h,'schnee':a_s,
+    return {'details':details,'gesamt':a_ges,'wind':a_w,'regen':a_r,'gewitter':a_g,'hagel':a_h,'schnee':a_s,
             'stufe':z.get('max_stufe',0),'wind_quelle':wq,'regen_quelle':rq,
             'konfidenz':konfidenz,'eta_min':eta_best,'regen_trend':regen_trend,
             'entwarnung':entw,'zusammenfassung':zusf}
@@ -1584,7 +1650,7 @@ def _notification_inca(i, alarm=None):
         parts.append(f'💨 Sturmböen bis {_nkm(fx60)} km/h in den nächsten 60 Minuten möglich')
     # Hagel / Graupel
     if i.get('bald_hagel'):     parts.append('🌨 Hagelgefahr in den nächsten 60 Minuten – Schäden an Fahrzeugen möglich')
-    elif i.get('bald_graupel'): parts.append('Graupel in den nächsten 60 Minuten möglich')
+    elif i.get('bald_graupel'): parts.append('Eiskörner in den nächsten 60 Minuten möglich')
     # Regen
     if rr >= REGEN_ALARM:
         best  = ' – von Wetterstationen in der Umgebung bestätigt' if 'TAWES' in rq else (' – laut amtlicher GeoSphere-Warnung' if 'ZAMG' in rq else '')
@@ -1688,9 +1754,23 @@ def save_state(data):
     except Exception as e:
         log.error(f'save_state: auch nach NaN-Bereinigung fehlgeschlagen: {e}')
 
+def _episode_stand(alarm):
+    """Schwere des aktuellen Alarms je Gefahr – Grundlage dafür, ob etwas NEUES oder SCHLIMMERES zu melden ist."""
+    a = alarm or {}
+    stand = {k: int(a.get(k, 0) or 0) for k in ('wind', 'regen', 'gewitter', 'hagel', 'schnee')}
+    stand['gesamt'] = int(a.get('gesamt', 0) or 0)
+    stand['amtlich'] = str(a.get('zusammenfassung', '')).count('Amtliche Warnung')
+    stand['windband'] = _wind_band_idx if stand['wind'] > 0 else -1
+    return stand
+
+def _episode_verschaerft(stand):
+    """True, wenn gegenüber dem bereits Gemeldeten irgendetwas zugenommen hat (neue Gefahr, höhere Stufe,
+    höheres Windband, neue amtliche Warnung). Abschwächungen und Schwankungen zurück zählen nicht."""
+    return any(v > _episode.get(k, -1 if k == 'windband' else 0) for k, v in stand.items())
+
 def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=None, first=False):
-    global _prev_notif_alle, _prev_notif_alle_ts, _prev_notif_alle_ges, _prev_notif_tawes, _prev_notif_tawes_ts, _prev_notif_inca, _prev_notif_inca_ts, _prev_notif_geosphere, _prev_notif_geosphere_ts, _prev_notif_tages, _prev_notif_tages_ts, _prev_alarm_gesamt, _prev_zusammenfassung, _prev_zusammenfassung_ts, _last_mqtt_error_text
-    now = datetime.now().astimezone(); ts_iso = now.strftime('%d.%m.%Y %H:%M:%S'); ts_epoch = int(now.timestamp())
+    global _prev_notif_alle, _prev_notif_alle_ts, _prev_notif_alle_ges, _prev_notif_tawes, _prev_notif_tawes_ts, _prev_notif_inca, _prev_notif_inca_ts, _prev_notif_geosphere, _prev_notif_geosphere_ts, _prev_notif_tages, _prev_notif_tages_ts, _prev_alarm_gesamt, _prev_zusammenfassung, _prev_zusammenfassung_ts, _prev_details, _zero_since, _last_mqtt_error_text, _episode
+    now =datetime.now().astimezone(); ts_iso = now.strftime('%d.%m.%Y %H:%M:%S'); ts_epoch = int(now.timestamp())
     _now = time.time()
     publish('letzter_abruf_datum',  ts_iso); publish('letzter_abruf_epoch', ts_epoch); publish('status/last_seen', ts_epoch)
     publish('status', L['status_ok'] if status_msg == 'OK' else L['status_err'].format(v=status_msg), retain=True)
@@ -1734,7 +1814,7 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
         # Flut auf diesem Topic. State wird nur bei erfolgreichem publish() fortgeschrieben.
         _geo_txt = zamg.get('notification_geosphere', L['no_warns'])
         _geo_changed   = (_geo_txt != _prev_notif_geosphere)
-        _geo_heartbeat = (_now - _prev_notif_geosphere_ts) > 1800
+        _geo_heartbeat = (_now - _prev_notif_geosphere_ts) > _HEARTBEAT_S
         if first or _geo_changed or _geo_heartbeat:
             if publish('notification/geosphere', _geo_txt):
                 _prev_notif_geosphere    = _geo_txt
@@ -1791,7 +1871,7 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
     # Inhalts-Gate + 30-Min-Heartbeat (v0.9.75) – gleiches Muster wie notification/geosphere.
     notif_tages = (zamg or {}).get('notification_tageswarnung', '')
     _tages_changed   = (notif_tages != _prev_notif_tages)
-    _tages_heartbeat = (_now - _prev_notif_tages_ts) > 1800
+    _tages_heartbeat = (_now - _prev_notif_tages_ts) > _HEARTBEAT_S
     if first or _tages_changed or _tages_heartbeat:
         if publish('notification/tageswarnung', notif_tages):
             _prev_notif_tages    = notif_tages
@@ -1802,6 +1882,32 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
     # bekommt. Gilt NUR für dieses eine Topic – alarm/*, alarm/zusammenfassung und die
     # Detail-Notifications (tawes/inca) sind Statustexte für Loxone-Automatisierungen und
     # bleiben von der Notification-Präferenz des Users unberührt.
+    # v0.9.82: Haltefrist beim Aufheben. Schwankt der Wind um die Schwelle, fiel der Alarm kurz auf
+    # 0 und kam 20 Min später zurück (live 17:22 Entwarnung → 17:42 neuer Alarm = 2 Meldungen).
+    # Die Aufhebung (Level ≥1 → 0) wird erst nach _CLEAR_HOLD_S ununterbrochen 0 gemeldet.
+    # alarm/* Rohwerte bleiben unverändert – nur die Meldungs-Topics werden gehalten.
+    global _zero_since
+    _hold_clear = False
+    if a_ges == 0 and _prev_alarm_gesamt >= 1 and not first:
+        if _zero_since == 0.0: _zero_since = _now
+        if (_now - _zero_since) < _CLEAR_HOLD_S:
+            _hold_clear = True
+            a_ges = _prev_alarm_gesamt
+            alarm = dict(alarm or {}, gesamt=a_ges, zusammenfassung=_prev_zusammenfassung)
+            log.debug(f'[Status] Aufhebung gehalten (seit {int(_now - _zero_since)}s Level 0, Haltefrist {_CLEAR_HOLD_S}s)')
+    else:
+        _zero_since = 0.0
+    # v0.9.85: Während einer Wetterlage nur Verschärfungen melden. Geht die Lage zurück (Stufe, Windband, Regen endet)
+    # oder pendelt sie, bleiben die Meldungs-Topics unverändert; aktuelle Werte stehen weiter in alarm/* und alarm/details.
+    _stand = None
+    if not _hold_clear and a_ges >= 1:
+        _stand = _episode_stand(alarm)
+        if _episode and not first and _prev_zusammenfassung and not _episode_verschaerft(_stand):
+            _stand = None
+            a_ges  = _prev_alarm_gesamt
+            alarm  = dict(alarm or {}, zusammenfassung=_prev_zusammenfassung)
+    elif not _hold_clear:
+        _episode = {}   # Entwarnung: die nächste Wetterlage wird wieder von vorne gemeldet
     _notify_ges  = a_ges if a_ges >= MIN_STUFE_PUSH else 0
     _notify_entw = int(_prev_notif_alle_ges >= 1 and _notify_ges == 0)
     if _notify_ges >= 1:
@@ -1823,6 +1929,8 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
     else:
         # Kein Alarm (oder unter MIN_STUFE_PUSH): Tageswarnung weiterleiten wenn vorhanden, sonst leer
         notif_alle = notif_tages if notif_tages else ''
+    if _hold_clear:
+        notif_alle = _prev_notif_alle   # Haltefrist: letzten Text unverändert lassen
 
     # alarm/zusammenfassung: Level-Gate (primär) + Inhalts-Gate + 30-Min-Heartbeat (Selbstheilung).
     # v0.9.70: Vorher NUR Level-Gate → ging der eine Publish beim Level-Wechsel verloren
@@ -1835,13 +1943,15 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
     _level_changed   = (a_ges != _prev_alarm_gesamt)
     _zusf_aktuell    = (alarm or {}).get('zusammenfassung', '')
     _content_changed = (_zusf_aktuell != _prev_zusammenfassung)
-    _zusf_heartbeat  = (_now - _prev_zusammenfassung_ts) > 1800
+    _zusf_heartbeat  = (_now - _prev_zusammenfassung_ts) > _HEARTBEAT_S
     if first or _level_changed or _content_changed or _zusf_heartbeat:
         # leerer String (kein Alarm) → löscht die retained Message im Broker
         if publish('alarm/zusammenfassung', _zusf_aktuell or ''):
             _prev_zusammenfassung    = _zusf_aktuell
             _prev_zusammenfassung_ts = _now
             _prev_alarm_gesamt       = a_ges
+            if _stand:   # Gemeldetes merken (erst nach erfolgreichem Publish, sonst Wiederholung im nächsten Zyklus)
+                _episode = {k: max(v, _episode.get(k, v)) for k, v in _stand.items()}
             if _level_changed and a_ges >= 1:
                 log.info(f'[Status] Level {_prev_level}→{a_ges} | {_zusf_aktuell}')
             elif _level_changed:
@@ -1851,7 +1961,14 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
     else:
         _prev_alarm_gesamt = a_ges   # Level unverändert: State nachziehen, kein Publish nötig
 
-    # notification/alle: Level-Wechsel / first → sofort; sonst 30-Min-Heartbeat.
+    # alarm/details: exakte Werte (Böen km/h, Richtung, mm/h, ETA, Zuverlässigkeit) – ändert sich
+    # häufig, ist NICHT für Push gedacht, sondern für Visualisierung/Detailansicht in Loxone.
+    _det_aktuell = (alarm or {}).get('details', '')
+    if first or _det_aktuell != _prev_details:
+        if publish('alarm/details', _det_aktuell or '', retain=True):
+            _prev_details = _det_aktuell
+
+    # notification/alle: Level-Wechsel / Text-Änderung / first → sofort; sonst Heartbeat (4 h).
     # Textänderungen bei GLEICHEM Level (ETA-Drift, Richtungswechsel W→WNW) feuern NICHT –
     # das verhindert Spam bei instabilen Kaskaden-ETAs oder Stationswechsel-Artefakten.
     # v0.9.70: _prev_* wird nur bei erfolgreichem publish() gesetzt (sonst Heartbeat-Uhr-Reset trotz verlorenem Publish).
@@ -1859,8 +1976,11 @@ def publish_all(status_msg, tawes=None, zamg=None, inca=None, alarm=None, prev=N
     # a_ges – sonst würde z.B. bei MIN_STUFE_PUSH=2 jeder 0↔1-Flip (der inhaltlich für dieses
     # Topic IMMER leer bleibt) trotzdem einen Publish auslösen (unnötiger MQTT-Traffic).
     _notify_level_changed = (_notify_ges != _prev_notif_alle_ges)
-    _heartbeat = (_now - _prev_notif_alle_ts) > 1800
-    if first or _notify_level_changed or _heartbeat:
+    _heartbeat = (_now - _prev_notif_alle_ts) > _HEARTBEAT_S
+    # v0.9.79: Der Text ist jetzt grob/stabil (Wind-Band, ETA-Fenster) → eine Textänderung ist
+    # eine echte Änderung (z.B. Wind-Band springt 30–60 → 60–90) und wird sofort gemeldet.
+    _notify_content_changed = (_notify_ges >= 1 and notif_alle != _prev_notif_alle)
+    if first or _notify_level_changed or _notify_content_changed or _heartbeat:
         if publish('notification/alle', notif_alle):
             _prev_notif_alle     = notif_alle
             _prev_notif_alle_ts  = _now

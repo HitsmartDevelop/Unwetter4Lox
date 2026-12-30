@@ -892,7 +892,7 @@ class TestLiveAPIs(unittest.TestCase):
         data = self._get(url)
         if data is None:
             self.skipTest("INCA PT nicht erreichbar")
-        gueltig = {1, 2, 3, 4, 5, 66, 67, 255}
+        gueltig = {1, 2, 3, 4, 5, 6, 7, 8, 66, 67, 255}
         for v in data['features'][0]['properties']['parameters']['pt']['data']:
             self.assertIn(int(v), gueltig, f"PT-Code {v} unbekannt")
 
@@ -1114,11 +1114,13 @@ class TestZusammenfassungGate(unittest.TestCase):
         D._prev_zusammenfassung_ts = 0.0
         D._prev_notif_alle         = ''
         D._prev_notif_alle_ts      = 0.0
+        D._zero_since              = 0.0
         self._publish_patch = patch.object(D, 'publish', return_value=True)
         self.mock_publish = self._publish_patch.start()
 
     def tearDown(self):
         self._publish_patch.stop()
+        D._zero_since              = 0.0
         D._prev_alarm_gesamt       = -1
         D._prev_zusammenfassung    = ''
         D._prev_zusammenfassung_ts = 0.0
@@ -1133,9 +1135,29 @@ class TestZusammenfassungGate(unittest.TestCase):
     def test_alarm_endet_publiziert_leerstring_statt_altem_text(self):
         D._prev_alarm_gesamt    = 1
         D._prev_zusammenfassung = '💨 Böen erwartet (Warnstufe 1/3)'
+        D._zero_since           = time.time() - (D._CLEAR_HOLD_S + 1)   # Haltefrist abgelaufen
         D.publish_all('OK', alarm=self._alarm(0, ''), first=False)
         self.assertEqual(self._zusf_calls(), [''])
         self.assertEqual(D._prev_zusammenfassung, '')
+
+    def test_aufhebung_wird_waehrend_haltefrist_gehalten(self):
+        D._prev_alarm_gesamt    = 1
+        D._prev_zusammenfassung = 'alter Text'
+        D._prev_zusammenfassung_ts = time.time()
+        D._zero_since           = 0.0
+        D.publish_all('OK', alarm=self._alarm(0, ''), first=False)
+        self.assertEqual(self._zusf_calls(), [])
+        self.assertEqual(D._prev_alarm_gesamt, 1)
+
+    def test_flackern_0_dann_1_erzeugt_keine_meldung(self):
+        D._prev_alarm_gesamt    = 1
+        D._prev_zusammenfassung = 'T'
+        D._prev_zusammenfassung_ts = time.time()
+        D._zero_since           = 0.0
+        D.publish_all('OK', alarm=self._alarm(0, ''), first=False)   # kurz 0 (gehalten)
+        D.publish_all('OK', alarm=self._alarm(1, 'T'), first=False)  # wieder 1, gleicher Text
+        self.assertEqual(self._zusf_calls(), [])
+        self.assertEqual(D._zero_since, 0.0)
 
     def test_kein_republish_wenn_unveraendert_und_kein_heartbeat(self):
         D._prev_alarm_gesamt       = 0
@@ -1147,7 +1169,7 @@ class TestZusammenfassungGate(unittest.TestCase):
     def test_heartbeat_republiziert_leerstring_nach_30min(self):
         D._prev_alarm_gesamt       = 0
         D._prev_zusammenfassung    = ''
-        D._prev_zusammenfassung_ts = time.time() - 1801
+        D._prev_zusammenfassung_ts = time.time() - (D._HEARTBEAT_S + 1)
         D.publish_all('OK', alarm=self._alarm(0, ''), first=False)
         self.assertEqual(self._zusf_calls(), [''])
 
@@ -1157,6 +1179,69 @@ class TestZusammenfassungGate(unittest.TestCase):
         self.mock_publish.return_value = False
         D.publish_all('OK', alarm=self._alarm(0, ''), first=False)
         self.assertEqual(D._prev_zusammenfassung, 'alter Text')
+
+
+# ===========================================================================
+# TEST: publish_all – während einer Wetterlage nur Verschärfungen melden (v0.9.85)
+# ===========================================================================
+class TestNurVerschaerfungen(unittest.TestCase):
+    """Nacht 13./14.12.: Böen pendelten um Schwelle und Bandgrenze → 7 Lagewechsel in 3 Stunden."""
+
+    def setUp(self):
+        self._reset()
+        self._publish_patch = patch.object(D, 'publish', return_value=True)
+        self.mock_publish = self._publish_patch.start()
+
+    def tearDown(self):
+        self._publish_patch.stop()
+        self._reset()
+
+    def _reset(self):
+        D._episode = {}
+        D._prev_alarm_gesamt = 0
+        D._prev_zusammenfassung = ''
+        D._prev_zusammenfassung_ts = time.time()
+        D._prev_notif_alle = ''
+        D._prev_notif_alle_ts = time.time()
+        D._prev_notif_alle_ges = 0
+        D._zero_since = 0.0
+        D._wind_band_idx = -1
+
+    def _zyklus(self, wind, band, text, regen=0):
+        D._wind_band_idx = band
+        ges = max(wind, regen)
+        D.publish_all('OK', alarm={'gesamt': ges, 'wind': wind, 'regen': regen, 'gewitter': 0, 'hagel': 0,
+                                   'schnee': 0, 'stufe': 0, 'wind_quelle': '–', 'regen_quelle': '–',
+                                   'konfidenz': 0, 'eta_min': -1, 'regen_trend': 'unbekannt',
+                                   'entwarnung': 0, 'zusammenfassung': text})
+
+    def _meldungen(self, topic='notification/alle'):
+        return [c.args[1] for c in self.mock_publish.call_args_list if c.args[0] == topic]
+
+    def test_pendeln_erzeugt_nur_verschaerfungen(self):
+        self._zyklus(1, 1, 'Böen 30–60')
+        self._zyklus(1, 2, 'Böen 60–90')
+        self._zyklus(1, 1, 'Böen 30–60')            # Abschwächung
+        self._zyklus(0, -1, '')                     # kurz ruhig (Haltefrist)
+        self._zyklus(1, 1, 'Böen 30–60')            # wieder da
+        self.assertEqual(self._meldungen(), ['Böen 30–60', 'Böen 60–90'])
+        self.assertEqual(self._meldungen('alarm/zusammenfassung'), ['Böen 30–60', 'Böen 60–90'])
+
+    def test_hoehere_stufe_und_neue_gefahr_werden_gemeldet(self):
+        self._zyklus(1, 1, 'A')
+        self._zyklus(2, 2, 'B')
+        self._zyklus(1, 1, 'A')
+        self._zyklus(2, 2, 'B')                     # bereits gemeldet
+        self._zyklus(2, 2, 'B + Regen', regen=1)
+        self.assertEqual(self._meldungen(), ['A', 'B', 'B + Regen'])
+
+    def test_nach_entwarnung_beginnt_eine_neue_lage(self):
+        self._zyklus(1, 1, 'A')
+        self._zyklus(0, -1, '')
+        D._zero_since = time.time() - (D._CLEAR_HOLD_S + 1)
+        self._zyklus(0, -1, '')
+        self._zyklus(1, 1, 'A')
+        self.assertEqual(self._meldungen(), ['A', D.L['entwarnung'], 'A'])
 
 
 # ===========================================================================
@@ -1296,9 +1381,9 @@ class TestGeosphereTagesGate(unittest.TestCase):
 
     def test_heartbeat_republiziert_nach_30min(self):
         D._prev_notif_geosphere    = 'GELB – Gewitter'
-        D._prev_notif_geosphere_ts = time.time() - 1801
+        D._prev_notif_geosphere_ts = time.time() - (D._HEARTBEAT_S + 1)
         D._prev_notif_tages        = 'heute 18:00 GELB Starkregen'
-        D._prev_notif_tages_ts     = time.time() - 1801
+        D._prev_notif_tages_ts     = time.time() - (D._HEARTBEAT_S + 1)
         D.publish_all('OK', zamg=self._zamg('GELB – Gewitter', 'heute 18:00 GELB Starkregen'), first=False)
         self.assertEqual(self._calls('notification/geosphere'), ['GELB – Gewitter'])
         self.assertEqual(self._calls('notification/tageswarnung'), ['heute 18:00 GELB Starkregen'])
@@ -1507,6 +1592,53 @@ class TestRegenPhysikEtaGate(unittest.TestCase):
         self.assertGreater(r['eta_physik_min'], 0)
         self.assertLessEqual(r['eta_physik_min'], D.TAWES_REGEN_ETA_MAX_MIN)
         self.assertNotEqual(r['eta_physik_station'], '')
+
+
+class TestNiederschlagsart(unittest.TestCase):
+    """v0.9.84: INCA-pt-Code 5 ist Schnee (kein Hagel) – darf keine Hagelwarnung auslösen."""
+
+    def test_namen(self):
+        self.assertIn(D.PT_NAME[5], ('Schnee', 'Snow'))
+        self.assertIn(D.PT_NAME[7], ('Schneeregen', 'Sleet'))
+        self.assertFalse({'Hagel', 'Hail'} & set(D.PT_NAME.values()))
+
+    def test_schnee_loest_keinen_hagel_alarm_aus(self):
+        import inspect
+        src = inspect.getsource(D.build_alarm)
+        self.assertNotIn("i.get('bald_hagel',0) or i.get('bald_graupel',0)", src)
+        self.assertIn("in (3,8)", src)
+
+
+class TestStabilePushTexte(unittest.TestCase):
+    """v0.9.79: grobe Wind-Bänder mit Hysterese + ETA-Fenster statt exakter Werte."""
+
+    def test_gueltigkeitszeit_nicht_im_push_text(self):
+        """v0.9.83: ZAMG-Gültigkeit (ab/bis) nur in alarm/details, nicht in der Zusammenfassung."""
+        import inspect
+        src = inspect.getsource(D.build_alarm)
+        self.assertNotIn("+= f' | Warnung gültig", src)
+        self.assertIn('-Warnung gültig', src)
+
+    def setUp(self):
+        D._wind_band_idx = -1
+
+    def test_30_bis_59_gleiches_band(self):
+        self.assertEqual(len({D._wind_band_label(v) for v in (30, 40, 50, 59)}), 1)
+
+    def test_sprung_nach_oben_sofort(self):
+        a = D._wind_band_label(40)
+        self.assertNotEqual(a, D._wind_band_label(70))
+
+    def test_hysterese_nach_unten(self):
+        D._wind_band_label(70)
+        b = D._wind_band_label(55)            # 55 >= 50 -> Band bleibt
+        self.assertEqual(b, D._wind_band_label(65))
+        self.assertNotEqual(D._wind_band_label(45), b)  # deutlich darunter -> wechselt
+
+    def test_eta_fenster(self):
+        self.assertEqual(D._eta_band_label(10), D._eta_band_label(15))
+        self.assertNotEqual(D._eta_band_label(15), D._eta_band_label(20))
+        self.assertEqual(D._eta_band_label(31), D._eta_band_label(60))
 
 
 # ===========================================================================

@@ -291,7 +291,7 @@ code { background:#f0f0f0; padding:1px 4px; border-radius:3px; font-size:10px; f
 <tr><td><code>inca/fx_max_60min</code></td><td>km/h</td><td>Max. Böen in der nächsten Stunde – entscheidet über <code>alarm/wind</code></td></tr>
 <tr><td><code>inca/rr</code></td><td>mm/h</td><td>Aktuelle Niederschlagsintensität</td></tr>
 <tr><td><code>inca/regen_alarm</code></td><td>0 / 1</td><td>1 = aktuelle Regenrate ≥ REGEN_ALARM</td></tr>
-<tr><td><code>inca/pt</code></td><td>1/2/3/4/5/255</td><td>Niederschlagstyp jetzt: 1=Regen, 2=Schnee, 3=Schneeregen, 4=Graupel, 5=Hagel, 255=kein</td></tr>
+<tr><td><code>inca/pt</code></td><td>1/2/3/4/5/255</td><td>Niederschlagstyp jetzt: 1=Regen, 3=gefrierender Regen, 5=Schnee, 6=nasser Schnee, 7=Schneeregen, 8=Eiskörner, 255=kein</td></tr>
 <tr><td><code>inca/pt_name</code></td><td>Text</td><td>Niederschlagstyp jetzt als Text</td></tr>
 <tr><td><code>inca/pt_bald</code></td><td>1/2/3/4/5/255</td><td>Niederschlagstyp des nächsten Regens. 255 = kein Regen in Sicht.</td></tr>
 <tr><td><code>inca/pt_bald_name</code></td><td>Text / leer</td><td>Niederschlagstyp des nächsten Regens als Text.</td></tr>

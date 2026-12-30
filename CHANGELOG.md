@@ -5,6 +5,55 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [0.9.85] – 2026-12-14
+
+### Geändert – deutlich weniger Meldungen bei wechselhaftem Wind
+- Live-Meldungen 13./14.12.: innerhalb von drei Stunden 7 Lagewechsel (Böen 30–60 ↔ 60–90 km/h, zweimal Entwarnung und Neu-Alarm), in Loxone je doppelt.
+- **Nur noch Verschärfungen:** Während einer laufenden Wetterlage melden `alarm/zusammenfassung` und `notification/alle` nur, wenn etwas zunimmt (höhere Stufe, höheres Windband, neue Gefahr, neue amtliche Warnung). Abschwächungen und Schwankungen bleiben still; aktuelle Werte stehen weiter in `alarm/*` und `alarm/details`.
+- **Entwarnung erst nach 2 Stunden Ruhe** (vorher 30 Minuten), einstellbar in der Konfigurationsdatei über `[NOTIFICATIONS] ENTWARNUNG_NACH_MIN` (0–720).
+
+---
+
+## [0.9.84] – 2026-12-11
+
+### Behoben – Schnee wurde als Hagel gemeldet
+- Live-Meldungen 2026-12-11 („Hagelgefahr (Warnstufe 1/3) … Hagelkörner laut Wetterradar möglich") bei reinem Schneefall, ohne ZAMG-Warnung. Ursache: der INCA-Niederschlagsart-Code `pt` war falsch zugeordnet (`5=Hagel`, `4=Graupel`). Die Nowcast-API liefert aber Code 5 bei −10 °C (= **Schnee**) und Code 7 bei +2 °C (= Schneeregen); einen Hagel-Code gibt es nicht. Neue Zuordnung: 1 Regen, 3 gefrierender Regen, 5 Schnee, 6 nasser Schnee, 7 Schneeregen, 8 Eiskörner.
+- `inca/bald_hagel` bleibt dadurch immer `0`; INCA löst keinen Hagel-Alarm mehr aus (Hagel nur noch über amtliche ZAMG-Warnung). `inca/bald_graupel` = Eiskörner (Code 8), nur Information.
+- Schnee-/Glatteis-Alarm aus INCA jetzt nur für Glatteis-Typen (gefrierender Regen, Eiskörner); normaler Schnee/Schneeregen löst bewusst keinen Alarm aus (die frühere Zuordnung `pt in (2,3)` hat in der Praxis nie gegriffen). `inca/pt` liefert nun die neuen Codes.
+
+## [0.9.83] – 2026-11-19
+
+### Geändert – Gültigkeitszeiten nicht mehr im Push-Text
+- Live-Meldung 2026-11-19: 16:30 (`Warnung gültig ab heute 17:00`) und 17:00 (`Warnung gültig bis morgen 16:00`) waren bis auf den Zeitstempel identisch → doppelte Push-Nachricht, nur weil die ZAMG-Warnung vom Status „bald" auf „aktiv" wechselte. Alle `Warnung gültig ab/bis …`-Angaben (Wind, Regen, Gewitter, Hagel, Schnee/Glatteis) stehen jetzt ausschließlich in `alarm/details` (z. B. `Wind-Warnung gültig bis morgen 16:00`). Der Push-Text ändert sich dadurch nur noch bei echter Änderung der Lage.
+
+## [0.9.82] – 2026-11-18
+
+### Geändert – Haltefrist bei Alarm-Aufhebung (Flackern um die Schwelle)
+- Live-Log 2026-11-18: Wind schwankte um die Alarmschwelle → 17:22 `Alarm aufgehoben (Level 1→0)` + Entwarnung, 17:42 `Level 0→1` mit neuer Meldung. Die Aufhebung (Level ≥1 → 0) wird jetzt erst nach 30 Min ununterbrochen Level 0 gemeldet (`_CLEAR_HOLD_S`); kehrt der Alarm vorher zurück, gibt es weder Entwarnung noch neue Meldung. Gilt für `alarm/zusammenfassung` und `notification/alle`. Die Rohwerte `alarm/gesamt`, `alarm/wind` … bleiben unverändert und reagieren sofort.
+- Hinweis: Im Log wurden Publishes von `notification/alle` bei Textänderung fälschlich als „Heartbeat" bezeichnet – gemeint war die Textänderung durch den Quellen-Wechsel (in 0.9.81 behoben).
+
+## [0.9.81] – 2026-11-18
+
+### Geändert – Quellenangabe im Push-Text stabilisiert
+- Live-Beobachtung nach 0.9.80: Wind-Band identisch (`Böen 30–60 km/h`), aber der Text wechselte zwischen `Wetterradar-Prognose` und `Wetterstationen in der Umgebung bestätigt`, weil die Quelle zwischen INCA/TAWES hin und her springt → neue Meldung. Push-Text nennt jetzt nur noch `Amtliche Warnung …` (ZAMG) oder `Wetterradar / Wetterstationen`; die genaue Quelle steht in `alarm/details`.
+
+## [0.9.80] – 2026-11-18
+
+### Geändert – Stabile Alarm-Texte, deutlich weniger Meldungen
+- **Ursache:** `alarm/zusammenfassung` enthielt exakte Werte (Böen in 10-km/h-Schritten, Windrichtung, ETA in 5-Min-Schritten, Zuverlässigkeits-Wort). Bei einer einzigen Windwarnung wechselte der Text dadurch alle 10–30 Min (live: ~20 Meldungen an einem Tag, nur weil die Prognose zwischen 30 und 70 km/h schwankte). Zusätzlich wurde derselbe Text alle 30 Min als Heartbeat erneut gesendet.
+- **Push-Text jetzt grob:** Wind als Band (`Böen 30–60 km/h`, `60–90 km/h`, …) mit Hysterese (nach oben sofort, nach unten erst 10 km/h unter der Bandgrenze); Regen-Ankunft als Fenster (`in den nächsten 15 Minuten`, `in 15–30 Minuten`, `in 30–60 Minuten`, `in über einer Stunde`). Windrichtung, Regenmenge, Trend und Zuverlässigkeit sind nicht mehr im Push-Text.
+- **Neues Topic `alarm/details`:** enthält die exakten Werte (Böen km/h + Richtung, mm/h, ETA in Minuten, Trend, Zuverlässigkeit). Nicht für Push gedacht, sondern für Visualisierung.
+- `notification/alle` meldet jetzt auch bei Textänderung innerhalb desselben Levels (Text ist nun stabil, jede Änderung ist echt, z. B. Band 30–60 → 60–90).
+- Heartbeat für `alarm/zusammenfassung`, `notification/alle`, `notification/geosphere`, `notification/tageswarnung` von 30 Min auf 4 h (`_HEARTBEAT_S`). Verlorene Publishes werden weiterhin im nächsten Zyklus nachgeholt.
+
+## [0.9.79] – 2026-10-27
+
+### Geändert – Aussagekräftigere Verbindungsfehler im Log
+- `fetch_json()` loggt bei Verbindungsfehlern (kein HTTP-Statuscode) jetzt zusätzlich den
+  Exception-Typ (z. B. `URLError: <urlopen error ...>`, `TimeoutError`, `SSLError`). Vorher
+  erschien bei manchen Fehlern nur ein leerer Text (`nach 3 Versuchen aufgegeben ()`), sodass
+  die Ursache (DNS, SSL, Timeout, Verbindung abgewiesen) nicht erkennbar war.
+
 ## [0.9.78] – 2026-09-17
 
 ### Geändert – Hagel- und Schnee-Alarme erreichen jetzt Stufe 3

@@ -4,18 +4,12 @@
 
 ---
 
-## Aktueller Stand (2026-09-17, nach Claude-Session – Vollaudit)
+## Aktueller Stand (2026-09-09, nach Claude-Session)
 
-**Version:** v0.9.78
+**Version:** v0.9.74 | ZIP gebaut, **noch nicht gepusht**
 **Versionsregel: KEIN 1.0 bis Langzeitstabilität vom User bestätigt ist!**
 
-**Wichtig falls du an Automatisierungs-Beispielen/Doku arbeitest:** `alarm/hagel` und `alarm/schnee` haben seit v0.9.78 Wertebereich `0`–`3` (vorher `0`–`2`) – der Hagel/Schnee-Stufe-3-Cap wurde auf User-Freigabe entfernt.
-
 Letzte Versionen:
-- **v0.9.78 (2026-09-17, User-Freigabe „Nimm den Deckel raus bitte für alle"):** Der v0.9.77-Fund (Hagel/Schnee auf `min(2,...)` gedeckelt) wurde vom User bestätigt und entfernt. `a_h`/`a_s` in `build_alarm()` erreichen jetzt bei ZAMG Rot/Lila wie Wind/Regen/Gewitter Stufe 3. Doku (README, app_help.php, das ältere legacy `help.php`) auf `0`–`3` angepasst, inkl. Hinweis für Nutzer eigener Loxone-Automatisierungen (`>= 2`-Schwellen ggf. auf `>= 3` erweitern). 3 neue Tests, 139 Tests grün.
-- **v0.9.77 (2026-09-17, User-Anfrage „gesamten Code auf Logikfehler/nicht gezogene Schwellwerte prüfen"):** Vollaudit gegen alle Config-Keys. `[NOTIFICATIONS] MIN_STUFE` (`MIN_STUFE_PUSH`) war geladen aber nie ausgewertet (nur 1 Treffer bei `grep -c` = eigene Definition) – Einstellungs-UI "Mindest-Alarmstufe für Notification" wirkungslos. Fix: `notification/alle` filtert jetzt danach; eigener gefilterter Level `_notify_ges` + eigenes Level-Gate `_prev_notif_alle_ges` (NICHT den rohen `_level_changed` wiederverwenden – sonst unnötiger Publish bei jedem Flip unterhalb der Schwelle). `alarm/*`, `alarm/zusammenfassung`, Detail-Notifications unverändert. "Entwarnung" nur wenn zuvor tatsächlich ≥ Mindeststufe gemeldet wurde. Zweiter Fund s.o. (Hagel/Schnee-Cap) nicht automatisch gefixt. Tests: `TestMinStufePushGate` (7 neu), 136 Tests grün. `gh` nicht authentifiziert → kein Issue.
-- **v0.9.76 (2026-09-17, User-Meldung „Regen der irgendwann in X Stunden kommt oder schon da ist"):** TAWES-Physik-ETA (`eta_physik_min`, Distanz nächste Upstream-Regenstation ÷ Windgeschwindigkeit) hatte kein Sanity-Limit. Weit entfernte Station (bis 120km) + schwacher Wind (Formel ab 5 km/h) → live 585–675 Minuten, unverändert als "Ankunft in ca. X Minuten" im aktiven `alarm/zusammenfassung` gezeigt. Fix: `TAWES_REGEN_ETA_MAX_MIN` (Config `[TAWES] REGEN_ETA_MAX_MIN`, Default 180 Min) verwirft zu große Werte in `correlate_tawes()` auf `-1` – wirkt automatisch auf `tawes/regen_eta_min` + `eta_best` in `build_alarm()`. Nebenbefund: "0 mm/h bereits vor Ort" bei sehr leichtem Regen (Rundungsartefakt `_nmm()`) behoben – Mengenangabe nur noch bei sichtbarem Rundungswert. Tests: `TestRegenPhysikEtaGate` (2 neu) + 1 in `TestBuildAlarm`, 129 Tests grün.
-- **v0.9.75 (2026-09-16, User-Meldung „extrem viele Meldungen nacheinander"):** `notification/geosphere` + `notification/tageswarnung` publizierten bisher JEDEN ZAMG-Zyklus (5 Min) bedingungslos, auch ohne Textänderung. Bei einer über Stunden aktiven GELB-Warnung führte das zu dutzenden fast identischen retained-MQTT-Nachrichten. Fix: gleiches Inhalts-Gate + 30-Min-Heartbeat wie `alarm/zusammenfassung` (`_prev_notif_geosphere(_ts)`, `_prev_notif_tages(_ts)`). Tests: `TestGeosphereTagesGate` (5 neu), 126 Tests grün. **Offen:** ob die Loxone-seitige Notification-Logik ("UWZ Meldung Tracker", nicht in diesem Repo) selbst ebenfalls einen Timer statt eines echten On-Change-Triggers verwendet, konnte von hier aus nicht geprüft werden – falls die Flut anhält, dort weitersuchen.
 - **v0.9.74 (2026-09-09, Live-Log-Audit LoxBerry 10.0.0.157):** Zwei live bestätigte Bugs.
   1. **INCA-Timeouts trotz v0.9.72.** Log zeigte weiter `The read operation timed out` + HTTP 503 „failure to get a peer from the ring-balancer". Ursache: 4 parallele Requests derselben IP = 4× Last. Fix: **ein** kombinierter Abruf `parameters=ff,fx,rr,pt`, `timeout=25`, `retries=2`. `ThreadPoolExecutor`/`as_completed` raus. `_inca_last_good`-Cache aus v0.9.72 bleibt (fehlender Parameter → letzter guter Wert). INCA-Fehler-Streak 3→4 (`_FAIL_STREAK_LIMIT`).
   2. **Leerer Windkegel.** TAWES-`current` liefert 2 Zehn-Minuten-Slots, Stationen melden zeitversetzt. Code nahm `p[-1]` → ~50 % „keine Daten". Jetzt: beide Slots je Station+Parameter zum jüngsten Nicht-None-Wert mergen (`fetch_tawes_data`).
@@ -85,12 +79,11 @@ fi
 ```
 **Warum:** Web-UI ruft `sudo daemon start` → läuft als root → Python als root → Cron (loxberry) kann nicht SIGKILLen.
 
-### 6. Notification Spam-Schutz (v0.9.56 + v0.9.66 + v0.9.70 + v0.9.75 + v0.9.77 – KRITISCH!)
+### 6. Notification Spam-Schutz (v0.9.56 + v0.9.66 + v0.9.70 – KRITISCH!)
 
 **`alarm/zusammenfassung`** – v0.9.70: Level-Gate (primär) + Inhalts-Gate + 30-Min-Heartbeat + `first`-Resync (Daemon-Start publiziert einmal bedingungslos). Bei alarm=0 leerer String (löscht retained), NICHT `'–'`.
-**`notification/alle`** – Level-Gate + 30-Min-Heartbeat + `first`-Resync. **v0.9.77:** zusätzlich `MIN_STUFE_PUSH`-Filter (`[NOTIFICATIONS] MIN_STUFE`) – Inhalt nur ab konfigurierter Mindeststufe, eigener gefilterter Level `_notify_ges`/`_prev_notif_alle_ges` als Gate-Trigger (nicht den rohen Level wiederverwenden!).
+**`notification/alle`** – Level-Gate + 30-Min-Heartbeat + `first`-Resync.
 **`notification/tawes`, `/inca`** – Inhalts-Gate + 30-Min-Mindestabstand.
-**`notification/geosphere`, `/tageswarnung`** (v0.9.75) – Inhalts-Gate + 30-Min-Heartbeat + `first`-Resync, gleiches Muster wie `alarm/zusammenfassung`. Vorher bedingungslos jeden ZAMG-Zyklus publiziert – Hauptursache der vom User gemeldeten Notification-Flut bei lang aktiver Warnung.
 **v0.9.70-Grundregel:** `publish()` gibt bei getrenntem MQTT `False` zurück → `_prev_alarm_gesamt`/`_prev_zusammenfassung`/`_prev_notif_*`(+`_ts`) werden NUR bei `publish()==True` fortgeschrieben. Sonst hängt die retained Message für immer (war der Bug den der User gemeldet hat).
 
 Rundungs-Helfer (nur für Notification-Texte, NICHT für Alarm-Berechnung!):
@@ -118,20 +111,6 @@ _prev_alarm_gesamt = int(state.get('alarm', {}).get('gesamt', -1))
 - **`tawes_stale`** (Alter > 2×`TAWES_INTERVAL` ODER aus state.json restauriert + nie frisch): `build_alarm` setzt `t = {}`, `_kaskade_konsistenz = 0`. Neustart-Restore = 1 (nicht 2).
 - `KASKADE_ALARM_MAX_ETA` aus Config `[TAWES] WIND_KASKADE_MAX_ETA_MIN`, Default 90, Bereich 30-240
 - `TAWES_KASKADE_PCT` aus Config `[TAWES] WIND_KASKADE_SCHWELLE_PCT`, Default 70%, Bereich 30-100%
-
-### 7a. Regen-Physik-ETA Sanity-Gate (v0.9.76 – KRITISCH!)
-
-`eta_physik_min` in `correlate_tawes()` = Distanz nächste Upstream-Regenstation ÷ Windgeschwindigkeit. Ohne Limit ergab das bei einer Station bis 120km (`MAX_DISTANCE_KM`) und schwachem Wind (Formel greift schon ab 5 km/h) live 585–675 Minuten – als "Ankunft in ca. X Minuten" in `alarm/zusammenfassung` angezeigt, obwohl das für eine Nowcast-Aussage sinnlos ist.
-
-```python
-if eta_physik > TAWES_REGEN_ETA_MAX_MIN:   # Default 180, Config [TAWES] REGEN_ETA_MAX_MIN
-    eta_physik = -1
-    eta_physik_station = ''
-```
-
-Gate sitzt direkt in `correlate_tawes()` nach der Berechnung → wirkt automatisch auf `tawes/eta_physik_min`, den Alias `tawes/regen_eta_min` UND `eta_best` in `build_alarm()` (fällt dann auf `eta_korr`/rohe INCA-`eta` zurück). **NICHT verwechseln** mit `KASKADE_ALARM_MAX_ETA` (Wind-Kaskade, Default 90) – zwei getrennte Gates.
-
-Nebenbefund im selben Text: `_nmm(rr)` rundet auf 10er-Schritte → bei `rr` knapp über 0.1mm ergab das "0 mm/h bereits vor Ort" (widersprüchlich). Jetzt zusätzliches Gate `_nmm(rr) > 0` bzw. `_nmm(up_mm) > 0` vor der Mengenangabe.
 
 ### 7b. Autostart/Watchdog (v0.9.70)
 
@@ -195,8 +174,8 @@ if t.timestamp() <= ...: ...         # FALSCH (AttributeError)
 
 ## Was noch aussteht — `@hitmachine` (offenes Thema, Testfall für das Hitmachine-Projekt)
 
-- `git push origin master`, danach `.\build_zip.ps1 -Version 0.9.75` auf LoxBerry installieren
-- v0.9.75 im Livebetrieb beobachten: kommen bei einer lang aktiven Warnung spürbar weniger Push-Meldungen an? Falls die Flut anhält, liegt die Ursache vermutlich im Loxone-seitigen "UWZ Meldung Tracker"-Baustein (nicht in diesem Repo) – dort prüfen, ob der Trigger auf echtem MQTT-Wertwechsel basiert oder auf einem Timer, der unabhängig vom Daemon periodisch sendet.
+- `git push origin master` (`unwetter4Lox-V.0.9.74.zip` ist gebaut)
+- v0.9.74 auf LoxBerry installieren + Langzeittest
 - Live-Befund 2026-09-09 (v0.9.72/73 im Betrieb): INCA-Timeouts im Minutentakt + HTTP 503, TAWES-Windkegel chronisch leer → beides in v0.9.74 gefixt (Kombi-Abruf, Mehrslot-Merge). Im Log prüfen: keine `HTTP INCA … timed out`-Flut mehr; `TAWES-API (aktuell): N/M` mit N nahe M.
 
 ## → v1.0.0 Roadmap — `@hitmachine`
