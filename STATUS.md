@@ -4,4 +4,4 @@
 
 ## Aktueller Stand
 
-- Version 0.9.85 (2026-09-09): INCA als ein Kombi-Abruf, TAWES-Mehrslot-Merge.
+- Version 0.9.85 (2026-12-14): nur noch Verschärfungen melden, Entwarnung erst nach 2 h Ruhe (Details: CHANGELOG.md). Noch nicht am LoxBerry geprüft.
