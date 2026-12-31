@@ -3,6 +3,11 @@
 
 > Einzige Regeldatei; `CLAUDE.md` und `GEMINI.md` verweisen hierher. Stand: `STATUS.md`.
 
+## Branch: nur `master`
+
+Bis Stefan etwas anderes sagt, gibt es nur `master`: kein dauerhafter `dev`-Branch. Kurze Arbeitsbranches (PR, HitMachine)
+sofort mergen und löschen. Was auf `master` landet, gilt und rollt aus (wo ein Deployment dranhängt), daher vorher alle Prüfungen grün.
+
 ## Was das Projekt ist
 
 LoxBerry-Plugin: österreichische Unwetterwarnungen (GeoSphere + INCA + TAWES 360°) → MQTT → Loxone. **Öffentliches Repo.**
