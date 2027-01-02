@@ -57,3 +57,13 @@ Nur den beauftragten Umfang ändern, weitere Funde als Issue nennen, am Ende kur
 
 - **Jede offene Aufgabe ist ein GitHub Issue**, auch nächste Schritte und offene Probleme (vorher auf Duplikate prüfen,
   kein Freigabe-Label). `STATUS.md` und andere MD-Dateien führen keine To-Do-Listen.
+
+<!-- hitmachine:betrieb:start -->
+## Betrieb
+
+Von HitMachine gepflegt. Bestätigte Einstufung; nicht von Hand ändern.
+
+- Art: intern
+
+Keine bestätigte Instanz hinterlegt.
+<!-- hitmachine:betrieb:end -->
